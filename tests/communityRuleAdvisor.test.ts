@@ -1,18 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DEFAULT_CONFIG } from '../src/data/rules';
+import { DEFAULT_CONFIG, PRESETS } from '../src/data/rules';
 import { PhpStanConfig } from '../src/types';
 import {
   analyzeComposerDependencies,
+  applyDependencyScan,
   getCommunityRuleIncludePaths,
   getSortedCommunityRulePackages,
   recommendCommunityRulePackages,
   setCommunityRulePackageEnabled,
+  toggleOptionalRuleInclude,
 } from '../src/lib/communityRuleAdvisor';
 import { getComposerCommand, getComposerPackages, getExportGuidanceBlocks } from '../src/lib/export';
 import { resolveSelectedExtensions } from '../src/lib/phpstanSelections';
-import { renderNeon } from '../src/lib/neon';
+import { importNeon, renderNeon } from '../src/lib/neon';
 import { COMMUNITY_RULE_PACKAGES } from '../src/data/communityRulePackages';
 import { EXTENSIONS_LIBRARY_BY_ID } from '../src/data/phpstanExtensionsLibrary';
 
@@ -82,8 +84,8 @@ test('package recommendation logic is deterministic for laravel and library cont
     'recommended'
   );
   assert.equal(
-    libraryRecommendations.find((entry) => entry.packageId === 'unused-public')?.recommendation,
-    'suggested'
+    libraryRecommendations.find((entry) => entry.packageId === 'dead-code-detector')?.recommendation,
+    'advanced'
   );
 });
 
@@ -105,7 +107,6 @@ test('package sorting keeps stronger recommendations before weaker ones', () => 
 
 test('composer command generation deduplicates linked and curated packages', () => {
   let config = createConfig();
-  config.extensions.installationStrategy = 'hybrid';
   config = setCommunityRulePackageEnabled(config, 'larastan-advisor', true);
   config = setCommunityRulePackageEnabled(config, 'ergebnis-rules', true);
 
@@ -127,12 +128,78 @@ test('enabled package export behavior adds only verified include paths', () => {
   config = setCommunityRulePackageEnabled(config, 'larastan-advisor', true);
   config = setCommunityRulePackageEnabled(config, 'type-coverage', true);
 
+  // The default mode installs phpstan/extension-installer, which registers the files itself.
+  assert.doesNotMatch(renderNeon(config, 'Rules Beyond Core'), /includes:/);
+
+  config.extensions.installationStrategy = 'manual_includes';
   const includePaths = getCommunityRuleIncludePaths(config);
   const neon = renderNeon(config, 'Rules Beyond Core');
 
-  assert.deepEqual(includePaths, ['vendor/larastan/larastan/extension.neon']);
+  assert.deepEqual(includePaths, [
+    'vendor/larastan/larastan/extension.neon',
+    'vendor/tomasvotruba/type-coverage/config/extension.neon',
+  ]);
   assert.match(neon, /vendor\/larastan\/larastan\/extension\.neon/);
-  assert.doesNotMatch(neon, /type-coverage\/config\/extension\.neon/);
+  assert.match(neon, /vendor\/tomasvotruba\/type-coverage\/config\/extension\.neon/);
+});
+
+test('manual mode includes the main file of every rule pack except symplify', () => {
+  const includes = Object.fromEntries(COMMUNITY_RULE_PACKAGES.map((rulePackage) => {
+    const config = setCommunityRulePackageEnabled(createConfig(), rulePackage.id, true);
+    config.extensions.installationStrategy = 'manual_includes';
+
+    return [rulePackage.packageName, getCommunityRuleIncludePaths(config).map((path) => path.slice(`vendor/${rulePackage.packageName}/`.length))];
+  }));
+
+  // From "extra.phpstan.includes" in the composer.json of each package.
+  assert.deepEqual(includes, {
+    'ergebnis/phpstan-rules': ['rules.neon'],
+    'shipmonk/phpstan-rules': ['rules.neon'],
+    'spaze/phpstan-disallowed-calls': ['extension.neon'],
+    'voku/phpstan-rules': ['rules.neon'],
+    'staabm/phpstan-dba': ['config/dba.neon'],
+    'larastan/larastan': ['extension.neon'],
+    'symplify/phpstan-rules': [],
+    'slam/phpstan-extensions': ['conf/slam-rules.neon'],
+    'tomasvotruba/type-coverage': ['config/extension.neon'],
+    'shipmonk/dead-code-detector': ['rules.neon'],
+  });
+});
+
+test('bundled call lists are included in both activation modes and only with their package', () => {
+  const list = 'vendor/spaze/phpstan-disallowed-calls/disallowed-dangerous-calls.neon';
+  let config = setCommunityRulePackageEnabled(createConfig(), 'spaze-disallowed-calls', true);
+  config = toggleOptionalRuleInclude(config, 'spaze-disallowed-calls', list);
+  const includesOf = (current: PhpStanConfig) => renderNeon(current).split('\n').filter((line) => line.startsWith('    - '));
+
+  assert.deepEqual(includesOf(config), [`    - ${list}`]);
+
+  const manual: PhpStanConfig = {
+    ...config,
+    extensions: { ...config.extensions, installationStrategy: 'manual_includes', vendorPrefix: '../' },
+  };
+
+  assert.deepEqual(includesOf(manual), ['    - ../vendor/spaze/phpstan-disallowed-calls/extension.neon', `    - ../${list}`]);
+  assert.deepEqual(includesOf(setCommunityRulePackageEnabled(config, 'spaze-disallowed-calls', false)), []);
+  assert.deepEqual(includesOf(toggleOptionalRuleInclude(config, 'spaze-disallowed-calls', list)), []);
+
+  for (const current of [config, manual]) {
+    const imported = importNeon(renderNeon(current));
+
+    assert.equal(renderNeon(imported), renderNeon(current));
+    assert.deepEqual(imported.extensions.customIncludes, []);
+  }
+});
+
+test('composer command asks for the PHPStan version that knows the chosen parameters', () => {
+  const commandFor = (parameterOptions: PhpStanConfig['parameterOptions']) => getComposerCommand({ ...createConfig(), parameterOptions });
+
+  assert.equal(commandFor({ projectType: 'closed' }), 'composer require --dev "phpstan/phpstan:^2.4" phpstan/extension-installer');
+  assert.equal(
+    commandFor({ reportNonIntStringArrayKey: 'true', 'fixer.preferSelf': 'true' }),
+    'composer require --dev "phpstan/phpstan:^2.3.5" phpstan/extension-installer'
+  );
+  assert.equal(commandFor({ checkUninitializedProperties: 'true' }), 'composer require --dev phpstan/extension-installer');
 });
 
 test('dependency-based recommendation hints stay explicit', () => {
@@ -155,6 +222,68 @@ test('dependency-based recommendation hints stay explicit', () => {
   assert.equal(dependencyScan?.hasStrictRules, true);
   assert.ok(dependencyScan?.suggestedCommunityPackageIds.includes('larastan-advisor'));
   assert.ok(dependencyScan?.alreadyInstalledCommunityPackageIds.includes('voku-rules-advisor'));
+});
+
+test('dependency scan enables Larastan only for a Laravel app', () => {
+  const scan = (packageName: string) => {
+    const dependencyScan = analyzeComposerDependencies(JSON.stringify({ 'require-dev': { [packageName]: '^1.0' } }));
+    assert.ok(dependencyScan);
+    return dependencyScan;
+  };
+
+  assert.deepEqual(scan('laravel/pint').detectedExtensionIds, []);
+  assert.deepEqual(scan('laravel/framework').detectedExtensionIds, ['larastan']);
+  assert.deepEqual(scan('larastan/larastan').detectedExtensionIds, ['larastan']);
+  assert.deepEqual(scan('symfony/console').detectedExtensionIds, ['symfony']);
+  assert.equal(applyDependencyScan(createConfig(), scan('laravel/pint')).extensions.larastan, false);
+  assert.equal(applyDependencyScan(createConfig(), scan('laravel/framework')).extensions.larastan, true);
+});
+
+test('dependency scan finds WordPress, Drupal and the renamed PSL package', () => {
+  const detected = (packageName: string) => analyzeComposerDependencies(JSON.stringify({ require: { [packageName]: '*' } }))?.detectedExtensionIds;
+
+  for (const packageName of ['johnpbloch/wordpress', 'johnpbloch/wordpress-core', 'roots/wordpress', 'szepeviktor/phpstan-wordpress']) {
+    assert.deepEqual(detected(packageName), ['wordpress'], packageName);
+  }
+  for (const packageName of ['drupal/core', 'drupal/core-recommended', 'mglaman/phpstan-drupal']) {
+    assert.deepEqual(detected(packageName), ['drupal'], packageName);
+  }
+  // phpstan-drupal stops without drupal/core, which a single module does not install.
+  assert.deepEqual(detected('drupal/token'), []);
+  assert.deepEqual(detected('php-standard-library/php-standard-library'), ['psl']);
+  assert.deepEqual(detected('azjezz/psl'), ['psl']);
+
+  const config = createConfig();
+  config.extensions.selectedExtensions = [{ id: 'wordpress', enabled: true, selectedIncludes: ['extension.neon'] }];
+
+  assert.equal(getComposerCommand(config), 'composer require --dev phpstan/extension-installer szepeviktor/phpstan-wordpress');
+});
+
+test('dependency scan switches to the extension installer when the project uses it', () => {
+  const config = createConfig();
+  config.extensions.installationStrategy = 'manual_includes';
+  const renderScanned = (json: string) => {
+    const dependencyScan = analyzeComposerDependencies(json);
+    assert.ok(dependencyScan);
+    return renderNeon(applyDependencyScan(config, dependencyScan));
+  };
+
+  assert.match(
+    renderScanned('{"require-dev": {"phpstan/phpstan-strict-rules": "^2.0"}}'),
+    /- vendor\/phpstan\/phpstan-strict-rules\/rules\.neon/
+  );
+  assert.doesNotMatch(
+    renderScanned('{"require-dev": {"phpstan/phpstan-strict-rules": "^2.0", "phpstan/extension-installer": "^1.4"}}'),
+    /includes:/
+  );
+});
+
+test('dead code detector is suggested for CI gates but not for libraries', () => {
+  const recommendationFor = (activePresetId: string) => recommendCommunityRulePackages(createConfig(), { activePresetId })
+    .find((entry) => entry.packageId === 'dead-code-detector')?.recommendation;
+
+  assert.equal(recommendationFor('cifast'), 'suggested');
+  assert.equal(recommendationFor('library'), 'advanced');
 });
 
 test('dependency scan ignores non-object JSON roots', () => {
@@ -209,11 +338,32 @@ test('community packages linked to an Extension Library entry cannot drift out o
 
 test('manual guidance is exported for packages without verified include paths', () => {
   let config = createConfig();
-  config = setCommunityRulePackageEnabled(config, 'spaze-disallowed-calls', true);
+  config = setCommunityRulePackageEnabled(config, 'symplify-rules', true);
 
+  assert.doesNotMatch(getExportGuidanceBlocks(config)[0]?.lines.join('\n') ?? '', /Include path intentionally not generated/);
+
+  config.extensions.installationStrategy = 'manual_includes';
   const blocks = getExportGuidanceBlocks(config);
 
   assert.equal(blocks.length, 1);
-  assert.equal(blocks[0]?.packageName, 'spaze/phpstan-disallowed-calls');
+  assert.equal(blocks[0]?.packageName, 'symplify/phpstan-rules');
   assert.match(blocks[0]?.lines.join('\n') ?? '', /Include path intentionally not generated/);
+});
+
+test('export names the container and entity manager settings as comments until the config has them', () => {
+  const symfony = PRESETS.find((preset) => preset.id === 'symfony')?.config;
+  assert.ok(symfony);
+  const neon = renderNeon(symfony);
+
+  assert.match(neon, /^#   symfony: \{containerXmlPath: var\/cache\/dev\/App_KernelDevDebugContainer\.xml\}$/m);
+  assert.match(neon, /^#   doctrine: \{objectManagerLoader: tests\/object-manager\.php\}$/m);
+  assert.doesNotMatch(neon, /^\s*(symfony|doctrine):/m);
+  assert.doesNotMatch(renderNeon(createConfig()), /containerXmlPath|objectManagerLoader/);
+
+  const configured = importNeon(
+    'includes:\n    - vendor/phpstan/phpstan-symfony/extension.neon\n    - vendor/phpstan/phpstan-doctrine/extension.neon\n'
+    + 'parameters:\n    symfony:\n        containerXmlPath: var/cache/dev/App.xml\n'
+  );
+
+  assert.deepEqual(getExportGuidanceBlocks(configured).map((block) => block.packageName), ['phpstan/phpstan-doctrine']);
 });

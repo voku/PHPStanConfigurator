@@ -20,6 +20,33 @@ const RECOMMENDATION_WEIGHT: Record<CommunityRuleRecommendation['recommendation'
   recommended: 3,
 };
 
+// Exact package names; a trailing slash marks a vendor prefix.
+// Larastan and phpstan-drupal stop without the framework itself, so packages such as laravel/pint must not enable them.
+const COMPOSER_SIGNALS: Record<string, string[]> = {
+  'sidz-rules': ['sidz/phpstan-rules'],
+  'voku-rules': ['voku/phpstan-rules'],
+  'strict-rules': ['phpstan/phpstan-strict-rules'],
+  'deprecation-rules': ['phpstan/phpstan-deprecation-rules'],
+  doctrine: ['phpstan/phpstan-doctrine', 'doctrine/'],
+  symfony: ['phpstan/phpstan-symfony', 'symfony/'],
+  larastan: ['larastan/larastan', 'nunomaduro/larastan', 'laravel/framework'],
+  wordpress: [
+    'szepeviktor/phpstan-wordpress',
+    'johnpbloch/wordpress',
+    'johnpbloch/wordpress-core',
+    'roots/wordpress',
+    'roots/wordpress-no-content',
+  ],
+  drupal: ['mglaman/phpstan-drupal', 'drupal/core', 'drupal/core-recommended'],
+  phpunit: ['phpstan/phpstan-phpunit', 'phpunit/phpunit'],
+  'beberlei-assert': ['phpstan/phpstan-beberlei-assert', 'beberlei/assert'],
+  'webmozart-assert': ['phpstan/phpstan-webmozart-assert', 'webmozart/assert'],
+  mockery: ['phpstan/phpstan-mockery', 'mockery/mockery'],
+  psl: ['php-standard-library/phpstan-extension', 'php-standard-library/php-standard-library', 'azjezz/psl'],
+  nette: ['phpstan/phpstan-nette', 'nette/'],
+  dibi: ['phpstan/phpstan-dibi', 'dibi/dibi']
+};
+
 function promoteRecommendation(
   current: CommunityRuleRecommendation['recommendation'],
   target: CommunityRuleRecommendation['recommendation']
@@ -104,21 +131,43 @@ export function analyzeComposerDependencies(input: string): DependencyScanResult
 
   return {
     packageNames,
-    detectedExtensionIds: [
-      ...(frameworks.doctrine ? ['doctrine'] : []),
-      ...(frameworks.symfony ? ['symfony'] : []),
-      ...(frameworks.laravel ? ['larastan'] : []),
-      ...(frameworks.phpunit ? ['phpunit'] : []),
-      ...(packageNames.includes('phpstan/phpstan-strict-rules') ? ['strict-rules'] : []),
-      ...(packageNames.includes('phpstan/phpstan-deprecation-rules') ? ['deprecation-rules'] : []),
-      ...(packageNames.includes('voku/phpstan-rules') ? ['voku-rules'] : []),
-      ...(packageNames.includes('sidz/phpstan-rules') ? ['sidz-rules'] : []),
-    ],
+    detectedExtensionIds: Object.keys(COMPOSER_SIGNALS).filter((extensionId) => (
+      COMPOSER_SIGNALS[extensionId].some((signal) => (
+        signal.endsWith('/') ? matchesPackagePrefix(packageNames, signal) : packageNames.includes(signal)
+      ))
+    )),
     suggestedCommunityPackageIds,
     alreadyInstalledCommunityPackageIds,
     notes,
     hasStrictRules: packageNames.includes('phpstan/phpstan-strict-rules'),
+    hasExtensionInstaller: packageNames.includes('phpstan/extension-installer'),
     frameworks,
+  };
+}
+
+export function applyDependencyScan(config: PhpStanConfig, dependencyScan: DependencyScanResult): PhpStanConfig {
+  const selectedExtensions = resolveSelectedExtensions(config.extensions).map((extension) => ({
+    ...extension,
+    enabled: extension.enabled || dependencyScan.detectedExtensionIds.includes(extension.id),
+  }));
+  const isEnabled = (extensionId: string) => selectedExtensions.some(
+    (extension) => extension.id === extensionId && extension.enabled
+  );
+
+  return {
+    ...config,
+    extensions: {
+      ...config.extensions,
+      doctrine: isEnabled('doctrine'),
+      symfony: isEnabled('symfony'),
+      larastan: isEnabled('larastan'),
+      // The installer registers every extension itself, so generated includes would be duplicates.
+      installationStrategy: dependencyScan.hasExtensionInstaller
+        ? 'auto_installer'
+        : config.extensions.installationStrategy,
+      isStrategyAssumed: false,
+      selectedExtensions,
+    },
   };
 }
 
@@ -146,6 +195,35 @@ export function getCommunityRuleIncludePaths(config: PhpStanConfig): string[] {
         .filter((includePath) => includePath.trim().length > 0)
     )
   );
+}
+
+/**
+ * Chosen files that phpstan/extension-installer does not register, so they are included in both activation modes.
+ */
+export function getOptionalRuleIncludePaths(config: PhpStanConfig): string[] {
+  const selections = resolveSelectedCommunityPackages(config.extensions);
+
+  return getEnabledCommunityRulePackages(config).flatMap((rulePackage) => {
+    const chosen = selections.find((selection) => selection.id === rulePackage.id)?.optionalIncludes ?? [];
+
+    return (rulePackage.optionalIncludes ?? []).map(({ path }) => path).filter((path) => chosen.includes(path));
+  });
+}
+
+export function toggleOptionalRuleInclude(config: PhpStanConfig, packageId: string, path: string): PhpStanConfig {
+  return {
+    ...config,
+    extensions: {
+      ...config.extensions,
+      communityPackages: resolveSelectedCommunityPackages(config.extensions).map((selection) => {
+        const chosen = selection.optionalIncludes ?? [];
+
+        return selection.id === packageId
+          ? { ...selection, optionalIncludes: chosen.includes(path) ? chosen.filter((entry) => entry !== path) : [...chosen, path] }
+          : selection;
+      }),
+    },
+  };
 }
 
 function upsertSelection(
@@ -250,9 +328,9 @@ export function recommendCommunityRulePackages(
       reasons.push('Library or max-level setups benefit from stricter API rules.');
     }
 
-    if (rulePackage.id === 'unused-public' && (config.level === 'max' || isLibraryPreset || isCiGatePreset)) {
+    if (rulePackage.id === 'dead-code-detector' && !isLibraryPreset && (config.level === 'max' || isCiGatePreset)) {
       recommendation = 'suggested';
-      reasons.push('Public API cleanup is useful in library and CI gate setups.');
+      reasons.push('Dead code cleanup is useful in applications and CI gate setups.');
     }
 
     if (rulePackage.id === 'type-coverage' && (isLegacyPreset || isLibraryPreset || isCiGatePreset)) {
@@ -273,11 +351,6 @@ export function recommendCommunityRulePackages(
     if (rulePackage.id === 'staabm-dba' && (config.extensions.doctrine || dependencyScan?.frameworks.doctrine || hasDatabasePath)) {
       recommendation = promoteRecommendation(recommendation, 'suggested');
       reasons.push('Database-heavy signals were detected.');
-    }
-
-    if (rulePackage.id === 'cognitive-complexity' && isCiGatePreset) {
-      recommendation = 'recommended';
-      reasons.push('CI gate presets often benefit from calibrated complexity limits.');
     }
 
     if (rulePackage.id === 'symplify-rules' && dependencyScan?.frameworks.phpunit) {

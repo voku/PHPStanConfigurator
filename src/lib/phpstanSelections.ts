@@ -13,12 +13,14 @@ export const DEFAULT_SELECTED_EXTENSIONS: SelectedExtension[] = [
   { id: 'doctrine', enabled: false, selectedIncludes: ['extension.neon', 'rules.neon'] },
   { id: 'symfony', enabled: false, selectedIncludes: ['extension.neon', 'rules.neon'] },
   { id: 'larastan', enabled: false, selectedIncludes: ['extension.neon'] },
+  { id: 'wordpress', enabled: false, selectedIncludes: ['extension.neon'] },
+  { id: 'drupal', enabled: false, selectedIncludes: ['extension.neon', 'rules.neon'] },
   { id: 'phpunit', enabled: false, selectedIncludes: ['extension.neon', 'rules.neon'] },
   { id: 'beberlei-assert', enabled: false, selectedIncludes: ['extension.neon'] },
   { id: 'webmozart-assert', enabled: false, selectedIncludes: ['extension.neon'] },
   { id: 'mockery', enabled: false, selectedIncludes: ['extension.neon'] },
   { id: 'psl', enabled: false, selectedIncludes: ['extension.neon'] },
-  { id: 'nette', enabled: false, selectedIncludes: ['extension.neon'] },
+  { id: 'nette', enabled: false, selectedIncludes: ['extension.neon', 'rules.neon'] },
   { id: 'dibi', enabled: false, selectedIncludes: ['extension.neon'] }
 ];
 

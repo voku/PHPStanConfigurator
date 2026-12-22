@@ -32,14 +32,18 @@ import {
 } from 'lucide-react';
 
 import { PhpStanConfig, Preset, Extensions, BaselineConfig } from './types';
+import { PARAMETER_OPTIONS } from './data/parameterOptions';
 import { DEFAULT_CONFIG, PRESETS, PHP_VERSIONS, PHPSTAN_LEVEL_GUARDS, RULE_EXPLANATIONS } from './data/rules';
-import { renderNeon, parseNeon, formatPhpVersion } from './lib/neon';
+import { renderNeon, importNeon, setPhpVersion, formatPhpVersion } from './lib/neon';
+import { getConfigAlerts } from './lib/configValidation';
 
 import { NeonEditor } from './components/NeonEditor';
 import { PhpStanExtensionLibrary } from './components/PhpStanExtensionLibrary';
 import { CiPipelines } from './components/CiPipelines';
 import { ExportModal } from './components/ExportModal';
-import { analyzeComposerDependencies } from './lib/communityRuleAdvisor';
+import { ParameterOptions } from './components/ParameterOptions';
+import { analyzeComposerDependencies, applyDependencyScan } from './lib/communityRuleAdvisor';
+import { getBaselineCommand } from './lib/export';
 import { resolveSelectedExtensions } from './lib/phpstanSelections';
 
 export default function App() {
@@ -86,37 +90,6 @@ export default function App() {
     setToast({ message, type });
   };
 
-  const mergeImportedConfig = (parsed: Partial<PhpStanConfig>, fallback: PhpStanConfig): PhpStanConfig => ({
-    level: parsed.level ?? fallback.level,
-    targetVersion: parsed.targetVersion ?? fallback.targetVersion,
-    phpVersion: parsed.phpVersion ?? fallback.phpVersion,
-    paths: parsed.paths ?? fallback.paths,
-    excludes: parsed.excludes ?? fallback.excludes,
-    bootstrapFiles: parsed.bootstrapFiles ?? fallback.bootstrapFiles,
-    autoloadFiles: parsed.autoloadFiles ?? fallback.autoloadFiles,
-    strictRules: {
-      treatPhpDocTypesAsCertain: parsed.strictRules?.treatPhpDocTypesAsCertain ?? fallback.strictRules.treatPhpDocTypesAsCertain,
-      bleedingEdge: parsed.strictRules?.bleedingEdge ?? fallback.strictRules.bleedingEdge,
-      reportUnmatchedIgnoredErrors: parsed.strictRules?.reportUnmatchedIgnoredErrors ?? fallback.strictRules.reportUnmatchedIgnoredErrors,
-      reportIgnoresWithoutComments: parsed.strictRules?.reportIgnoresWithoutComments ?? fallback.strictRules.reportIgnoresWithoutComments,
-      checkImplicitMixed: parsed.strictRules?.checkImplicitMixed ?? fallback.strictRules.checkImplicitMixed,
-      checkBenevolentUnionTypes: parsed.strictRules?.checkBenevolentUnionTypes ?? fallback.strictRules.checkBenevolentUnionTypes,
-    },
-    extensions: {
-      doctrine: parsed.extensions?.doctrine ?? fallback.extensions.doctrine,
-      symfony: parsed.extensions?.symfony ?? fallback.extensions.symfony,
-      larastan: parsed.extensions?.larastan ?? fallback.extensions.larastan,
-      customIncludes: parsed.extensions?.customIncludes ?? fallback.extensions.customIncludes,
-      installationStrategy: parsed.extensions?.installationStrategy ?? fallback.extensions.installationStrategy,
-      selectedExtensions: parsed.extensions?.selectedExtensions ?? fallback.extensions.selectedExtensions,
-      communityPackages: parsed.extensions?.communityPackages ?? fallback.extensions.communityPackages,
-      vokuParameters: parsed.extensions?.vokuParameters ?? fallback.extensions.vokuParameters,
-      sidzParameters: parsed.extensions?.sidzParameters ?? fallback.extensions.sidzParameters,
-    },
-    baseline: parsed.baseline !== undefined ? parsed.baseline : fallback.baseline,
-    importedRawBlocks: parsed.importedRawBlocks ?? fallback.importedRawBlocks,
-  });
-
   useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => {
@@ -139,37 +112,8 @@ export default function App() {
     const activePreset = PRESETS.find(p => p.id === activePresetId);
     const code = renderNeon(config, activePreset ? activePreset.name : 'Modern Web App');
     setNeonCode(code);
-    validateConfigLocally(config);
+    setValidationAlerts(getConfigAlerts(config));
   }, [config, activePresetId]);
-
-  // Client-side instant validation rule checker
-  const validateConfigLocally = (cfg: PhpStanConfig) => {
-    const alerts: string[] = [];
-    
-    // Check path count
-    if (cfg.paths.length === 0) {
-      alerts.push("No scan paths defined. Running PHPStan requires at least one target path (e.g. 'src').");
-    }
-
-    // Check duplicate path elements
-    const duplicatePath = cfg.paths.filter((item, index) => cfg.paths.indexOf(item) !== index);
-    if (duplicatePath.length > 0) {
-      alerts.push(`Duplicate scan path element exists: "${duplicatePath[0]}".`);
-    }
-
-    // Check level guard vs PHP version
-    const lvlInt = parseInt(cfg.level, 10);
-    if (lvlInt >= 8 && parseInt(cfg.phpVersion, 10) < 70400) {
-      alerts.push("Warning: Level 8+ analysis on PHP preceding 7.4 may introduce high annotations noise due to union type limits.");
-    }
-
-    // Check conflicting settings -> bleedingEdge + baseline
-    if (cfg.strictRules.bleedingEdge && cfg.baseline) {
-      alerts.push("Conflict warning: Coexistence of a baseline with bleedingEdge strict preset can suppress critical new syntax warnings from the next release.");
-    }
-
-    setValidationAlerts(alerts);
-  };
 
   const composerDependencyScan = useMemo(() => analyzeComposerDependencies(composerText), [composerText]);
   
@@ -185,63 +129,24 @@ export default function App() {
         throw new Error('Could not read package properties from keys "require" or "require-dev".');
       }
 
-      const dependencyNames = dependencyScan.packageNames;
-      const composerSignals: Record<string, string[]> = {
-        'sidz-rules': ['sidz/phpstan-rules'],
-        'voku-rules': ['voku/phpstan-rules'],
-        'strict-rules': ['phpstan/phpstan-strict-rules'],
-        'deprecation-rules': ['phpstan/phpstan-deprecation-rules'],
-        doctrine: ['phpstan/phpstan-doctrine', 'doctrine/'],
-        symfony: ['phpstan/phpstan-symfony', 'symfony/'],
-        larastan: ['larastan/larastan', 'nunomaduro/larastan', 'laravel/'],
-        phpunit: ['phpstan/phpstan-phpunit', 'phpunit/phpunit'],
-        'beberlei-assert': ['phpstan/phpstan-beberlei-assert', 'beberlei/assert'],
-        'webmozart-assert': ['phpstan/phpstan-webmozart-assert', 'webmozart/assert'],
-        mockery: ['phpstan/phpstan-mockery', 'mockery/mockery'],
-        psl: ['php-standard-library/phpstan-extension', 'azjezz/psl'],
-        nette: ['phpstan/phpstan-nette', 'nette/'],
-        dibi: ['phpstan/phpstan-dibi', 'dibi/dibi']
-      };
+      const enabledBefore = resolveSelectedExtensions(config.extensions).filter(ext => ext.enabled).map(ext => ext.id);
+      const detectedList = dependencyScan.detectedExtensionIds.filter(id => !enabledBefore.includes(id));
+      const installerNote = dependencyScan.hasExtensionInstaller
+        ? ' Found phpstan/extension-installer, so extensions are activated by the installer and get no includes.'
+        : '';
 
-      const baseSelectedExtensions = resolveSelectedExtensions(config.extensions);
-
-      const detectedList: string[] = [];
-      const updatedExtensions = baseSelectedExtensions.map(ext => {
-        const signals = composerSignals[ext.id] || [];
-        const enabled = ext.enabled || signals.some(signal => dependencyNames.some(name => name.includes(signal)));
-        if (enabled && !ext.enabled && signals.length > 0) {
-          detectedList.push(ext.id);
-        }
-        return { ...ext, enabled };
-      });
-
-      setConfig(prev => {
-        const hasSymfony = dependencyScan.frameworks.symfony;
-        const hasDoctrine = dependencyScan.frameworks.doctrine;
-        const hasLarastan = dependencyScan.frameworks.laravel;
-        
-        return {
-          ...prev,
-          extensions: {
-            ...prev.extensions,
-            doctrine: prev.extensions.doctrine || hasDoctrine,
-            symfony: prev.extensions.symfony || hasSymfony,
-            larastan: prev.extensions.larastan || hasLarastan,
-            selectedExtensions: updatedExtensions
-          }
-        };
-      });
+      setConfig(prev => applyDependencyScan(prev, dependencyScan));
 
       if (detectedList.length > 0) {
         setLocalComposerStatus({
-          message: `Dependencies scanner run successfully. Mapped and activated matching packages.`,
+          message: `Dependencies scanner run successfully. Mapped and activated matching packages.${installerNote}`,
           type: 'success',
           detected: detectedList
         });
         showToast(`Linked dependencies: ${detectedList.join(', ')}`, 'success');
       } else {
         setLocalComposerStatus({
-          message: 'Decoded composer.json, but did not match known high-fidelity packages. Active manually in step 3.',
+          message: `Decoded composer.json, but found no further packages to activate. Activate them manually in section 3.${installerNote}`,
           type: 'success',
           detected: []
         });
@@ -280,6 +185,10 @@ export default function App() {
         setIsExportModalOpen(prev => !prev);
         showToast('Export Configuration container toggled!', 'info');
       }
+
+      if (key === 'escape') {
+        setIsExportModalOpen(false);
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -290,13 +199,12 @@ export default function App() {
 
   // Custom Neon string parser loader
   const handleNeonImport = (neonString: string) => {
-    const parsed = parseNeon(neonString);
-    const merged = mergeImportedConfig(parsed, config);
+    const imported = importNeon(neonString);
 
-    setConfig(merged);
+    setConfig(imported);
     
     // Attempt to identify matching preset based on level
-    const match = PRESETS.find(p => p.config.level === merged.level);
+    const match = PRESETS.find(p => p.config.level === imported.level);
     if (match) {
       setActivePresetId(match.id);
     } else {
@@ -386,6 +294,17 @@ export default function App() {
     if (lvl === 'max') return 11;
     return parseInt(lvl, 10) || 0;
   };
+
+  const hasImportedPhpVersion = config.importedRawBlocks?.parameterBlocks.some(block => block.key === 'phpVersion');
+
+  const activeAdvancedCount = [
+    config.strictRules.reportIgnoresWithoutComments,
+    config.strictRules.checkImplicitMixed,
+    config.strictRules.checkBenevolentUnionTypes,
+    ...PARAMETER_OPTIONS.map(({ key, values }) => (config.parameterOptions?.[key] ?? values[0]) !== values[0]),
+  ].filter(Boolean).length;
+
+  const activePreset = PRESETS.find(p => p.id === activePresetId);
 
   const activeLevelGuard = PHPSTAN_LEVEL_GUARDS.find(
     g => g.level === config.level || (config.level === 'max' && g.level === '10')
@@ -577,7 +496,7 @@ export default function App() {
                             <div className="flex items-center gap-2">
                               <span>Lvl: <strong className="text-slate-700">{preset.config.level}</strong></span>
                               <span className="text-slate-300">|</span>
-                              <span>PHP: <strong className="text-slate-700">{(parseFloat(preset.config.phpVersion) / 10000).toFixed(1)}</strong></span>
+                              <span>PHP: <strong className="text-slate-700">{preset.config.phpVersion ? formatPhpVersion(preset.config.phpVersion) : 'Auto'}</strong></span>
                               <span className="text-slate-300">|</span>
                               <span>Paths: <strong className="text-slate-700">{preset.config.paths.join(', ')}</strong></span>
                             </div>
@@ -620,13 +539,16 @@ export default function App() {
                     })}
                 </div>
 
-                {activePresetId && (
-                  <div className="p-3 bg-indigo-50 border border-indigo-100/50 rounded-xl text-xs text-indigo-950 flex items-center justify-between animate-fadeIn">
+                {activePreset && (
+                  <div className="p-3 bg-indigo-50 border border-indigo-100/50 rounded-xl text-xs text-indigo-950 flex items-center justify-between gap-2 animate-fadeIn">
                     <div className="flex items-center gap-2">
                       <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                      <p>
-                        Active Preset: <strong className="text-indigo-900">"{PRESETS.find(p => p.id === activePresetId)?.name}"</strong> applied.
-                      </p>
+                      <div>
+                        <p>
+                          Active Preset: <strong className="text-indigo-900">"{activePreset.name}"</strong> applied.
+                        </p>
+                        {activePreset.hint && <p className="mt-1 text-[11px] text-slate-600">{activePreset.hint}</p>}
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -708,6 +630,7 @@ export default function App() {
 
                   {localComposerStatus.type === 'success' && (
                     <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg text-emerald-950 text-xs space-y-1.5 animate-fadeIn">
+                      <p>{localComposerStatus.message}</p>
                       <div className="flex items-center gap-1.5">
                         <span className="text-emerald-700 font-bold shrink-0">✓</span>
                         <strong>Detected Companion Packages:</strong>
@@ -744,7 +667,7 @@ export default function App() {
                   <textarea
                     value={importText}
                     onChange={(e) => setImportText(e.target.value)}
-                    placeholder="parameters:&#10;  level: 6&#10;  paths:&#10;    - src&#10;  excludes_analyse:&#10;    - vendor"
+                    placeholder="parameters:&#10;  level: 6&#10;  paths:&#10;    - src&#10;  excludePaths:&#10;    - vendor (?)"
                     rows={4}
                     id="import-neon-textarea-s1"
                     className="w-full bg-white border border-slate-300 rounded-lg p-2.5 font-mono text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none focus:border-indigo-500"
@@ -755,8 +678,7 @@ export default function App() {
                       disabled={!importText.trim()}
                       onClick={() => {
                         try {
-                          const parsed = parseNeon(importText);
-                          setConfig(mergeImportedConfig(parsed, DEFAULT_CONFIG));
+                          handleNeonImport(importText);
                           showToast('Imported and mapped PHPStan config successfully.', 'success');
                         } catch (err: any) {
                           showToast(`Failed to parse config: ${err.message}`, 'info');
@@ -788,15 +710,15 @@ export default function App() {
                   <label className="block text-[11px] font-bold text-slate-600 font-mono uppercase tracking-wider">
                     PHP version runtime target:
                   </label>
-                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
-                    {PHP_VERSIONS.map(({ value }) => {
-                      const label = formatPhpVersion(value);
-                      const isSelected = config.phpVersion === value;
+                  <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                    {['', ...PHP_VERSIONS.map(({ value }) => value)].map((value) => {
+                      const label = value ? formatPhpVersion(value) : 'Auto';
+                      const isSelected = config.phpVersion === value && !hasImportedPhpVersion;
                       return (
                         <button
                           key={value}
                           type="button"
-                          onClick={() => setConfig(prev => ({ ...prev, phpVersion: value }))}
+                          onClick={() => setConfig(prev => setPhpVersion(prev, value))}
                           className={`h-7.5 text-center font-bold text-xs rounded-lg border transition-colors cursor-pointer flex items-center justify-center font-mono ${
                             isSelected
                               ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
@@ -808,6 +730,10 @@ export default function App() {
                       );
                     })}
                   </div>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Auto writes no phpVersion, so PHPStan uses the versions that composer.json allows.{' '}
+                    <a href="https://phpstan.org/config-reference#phpversion" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">Docs</a>
+                  </p>
                 </div>
 
                 {/* PHPStan generation target info */}
@@ -831,7 +757,7 @@ export default function App() {
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-semibold text-slate-800 uppercase font-mono">Static strictness tier</span>
                 <span className="px-2 py-0.5 bg-slate-100 text-slate-700 border border-slate-200 rounded text-[11px] font-mono">
-                  level: {config.level}
+                  level: {config.level || 'not set'}
                 </span>
               </div>
               <span className={`text-[11px] font-mono font-bold uppercase ${activeLevelGuard?.color}`}>
@@ -909,8 +835,14 @@ export default function App() {
                 <div className="space-y-1.5 opacity-85">
                   <label className="block text-xs font-medium text-slate-500">PHP Analysis Version Target</label>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-700 text-xs font-mono font-bold flex items-center justify-between h-[36px]">
-                    <span>PHP {formatPhpVersion(config.phpVersion)}</span>
-                    <span className="text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-600 font-normal">{config.phpVersion}</span>
+                    {config.phpVersion ? (
+                      <>
+                        <span>PHP {formatPhpVersion(config.phpVersion)}</span>
+                        <span className="text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-600 font-normal">{config.phpVersion}</span>
+                      </>
+                    ) : (
+                      <span>{hasImportedPhpVersion ? 'As in the imported file' : 'Auto (from composer.json)'}</span>
+                    )}
                   </div>
                 </div>
 
@@ -981,6 +913,10 @@ export default function App() {
                       </span>
                     ))}
                   </div>
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    <code className="font-mono text-[9px] bg-slate-100 border px-1 rounded">(?)</code> after a path means it may be missing. PHPStan stops on excluded paths that do not exist without it.{' '}
+                    <a href="https://phpstan.org/user-guide/ignoring-errors#excluding-whole-files" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">Docs</a>
+                  </p>
                 </div>
 
                 {/* Collapsible Advanced Paths: Bootstraps & Scan Files */}
@@ -1174,15 +1110,11 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
                       <span className="font-semibold text-xs text-slate-800">
-                        Advanced Strictness Constraints (Level 10+ Checks & Comment Rules)
+                        Advanced Strictness Constraints (Level 10+ Checks, Project Type & Fixer)
                       </span>
-                      {((config.strictRules.reportIgnoresWithoutComments ? 1 : 0) + 
-                        (config.strictRules.checkImplicitMixed ? 1 : 0) + 
-                        (config.strictRules.checkBenevolentUnionTypes ? 1 : 0)) > 0 && (
+                      {activeAdvancedCount > 0 && (
                         <span className="px-1.5 py-0.2 bg-indigo-100 text-indigo-700 rounded text-[10px] font-semibold font-mono">
-                          {((config.strictRules.reportIgnoresWithoutComments ? 1 : 0) + 
-                            (config.strictRules.checkImplicitMixed ? 1 : 0) + 
-                            (config.strictRules.checkBenevolentUnionTypes ? 1 : 0))} active
+                          {activeAdvancedCount} active
                         </span>
                       )}
                     </div>
@@ -1265,6 +1197,14 @@ export default function App() {
                           </p>
                         </div>
                       </div>
+
+                      <ParameterOptions config={config} group="strictness" onChangeConfig={setConfig} onHoverRule={setHoveredRule} />
+
+                      <p className="sm:col-span-2 lg:col-span-3 pt-1 text-[11px] text-slate-600">
+                        <strong className="text-slate-800">Automatic fixes</strong> with <code className="font-mono text-[10px]">vendor/bin/phpstan analyse --fix</code> (PHPStan 2.3.5+).{' '}
+                        <a href="https://phpstan.org/user-guide/command-line-usage#--fix%2C---fix-ignored" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">Docs</a>
+                      </p>
+                      <ParameterOptions config={config} group="fixer" onChangeConfig={setConfig} onHoverRule={setHoveredRule} />
                     </div>
                   )}
                 </div>
@@ -1324,7 +1264,7 @@ export default function App() {
                             const val = e.target.value;
                             setConfig(prev => {
                               if (!prev.baseline) return prev;
-                              return { ...prev, baseline: { ...prev.baseline, path: val } };
+                              return { ...prev, baseline: { path: val } };
                             });
                           }}
                           id="baseline-path-input"
@@ -1335,26 +1275,26 @@ export default function App() {
                       <div className="flex flex-col justify-end space-y-1 pb-1">
                         <div 
                           className="flex items-center gap-2 cursor-pointer"
-                          onClick={() => {
-                            setConfig(prev => {
-                              if (!prev.baseline) return prev;
-                              return { ...prev, baseline: { ...prev.baseline, warningAboutStale: !prev.baseline.warningAboutStale } };
-                            });
-                          }}
+                          onMouseEnter={() => setHoveredRule('reportUnmatchedIgnoredErrors')}
+                          onMouseLeave={() => setHoveredRule('baseline')}
+                          onClick={() => setConfig(prev => ({
+                            ...prev,
+                            strictRules: { ...prev.strictRules, reportUnmatchedIgnoredErrors: !(prev.strictRules.reportUnmatchedIgnoredErrors ?? true) }
+                          }))}
                         >
                           <input
                             type="checkbox"
                             readOnly
-                            checked={config.baseline.warningAboutStale}
+                            checked={config.strictRules.reportUnmatchedIgnoredErrors ?? true}
                             className="accent-indigo-600 rounded focus:ring-0"
                           />
-                          <span className="text-xs text-slate-700 select-none font-medium">Warn user about stale errors</span>
+                          <span className="text-xs text-slate-700 select-none font-medium">Report entries that no longer occur</span>
                         </div>
                       </div>
                     </div>
 
                     <p className="text-xs text-slate-600 leading-normal bg-indigo-50 border border-indigo-100 p-2.5 rounded-lg">
-                      <strong>Notice:</strong> Adopt immediate level checks without updating existing deprecated components. Create the baseline using: <strong className="text-indigo-600 font-mono text-[10px]">vendor/bin/phpstan analyse --generate-baseline</strong>
+                      <strong>Notice:</strong> Adopt immediate level checks without updating existing deprecated components. Create the baseline using: <strong className="text-indigo-600 font-mono text-[10px]">{getBaselineCommand(config)}</strong>
                     </p>
                   </div>
                 </div>
@@ -1383,11 +1323,7 @@ export default function App() {
                     onClick={() => {
                       setConfig(prev => ({
                         ...prev,
-                        baseline: {
-                          path: 'phpstan-baseline.neon',
-                          generateIfMissing: true,
-                          warningAboutStale: true
-                        }
+                        baseline: { path: 'phpstan-baseline.neon' }
                       }));
                       showToast('Enabled technical debt baseline file.', 'success');
                     }}
@@ -1402,10 +1338,7 @@ export default function App() {
             </div>
 
             {/* Folder 5: CI Scripts pipeline generation tab */}
-            <CiPipelines
-              level={config.level}
-              paths={config.paths}
-            />
+            <CiPipelines config={config} onChangeConfig={setConfig} />
 
           </div>
 
@@ -1418,7 +1351,7 @@ export default function App() {
           <NeonEditor
             neonCode={neonCode}
             config={config}
-            activePreset={PRESETS.find(p => p.id === activePresetId) || null}
+            activePreset={activePreset || null}
             onImportNeon={handleNeonImport}
             onResetToPreset={handleResetToPresetPreset}
           />

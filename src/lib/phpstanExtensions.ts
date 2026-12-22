@@ -21,6 +21,8 @@ const EXTENSION_COMPOSER_PACKAGE_BY_ID: Record<string, string> = {
   doctrine: 'phpstan/phpstan-doctrine',
   symfony: 'phpstan/phpstan-symfony',
   larastan: 'larastan/larastan',
+  wordpress: 'szepeviktor/phpstan-wordpress',
+  drupal: 'mglaman/phpstan-drupal',
   phpunit: 'phpstan/phpstan-phpunit',
   'strict-rules': 'phpstan/phpstan-strict-rules',
   'deprecation-rules': 'phpstan/phpstan-deprecation-rules',

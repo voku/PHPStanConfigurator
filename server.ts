@@ -7,48 +7,13 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { validateConfig } from './src/lib/configValidation';
 
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
   app.use(express.json());
-
-  // Strict DTO Validation rules
-  function validateConfig(config: any): string[] {
-    const errors: string[] = [];
-    if (!config) {
-      errors.push("Missing configuration object.");
-      return errors;
-    }
-    
-    // level validation: 0-9 or max
-    const validLevels = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'max'];
-    if (typeof config.level !== 'string' || !validLevels.includes(config.level)) {
-      errors.push(`Invalid level: "${config.level}". Must be one of 0-9 or "max".`);
-    }
-
-    // paths validation: must be array and not empty
-    if (!Array.isArray(config.paths) || config.paths.length === 0) {
-      errors.push("Paths must be a non-empty array of strings.");
-    } else {
-      if (config.paths.some((p: any) => typeof p !== 'string' || p.trim() === '')) {
-        errors.push("Paths array contains empty or invalid strings.");
-      }
-    }
-
-    // phpVersion validation
-    if (typeof config.phpVersion !== 'string' || !/^\d+$/.test(config.phpVersion)) {
-      errors.push(`Invalid PHP version code: "${config.phpVersion}". Must be a numeric string.`);
-    }
-
-    // check baseline and bleedingEdge conflict
-    if (config.strictRules?.bleedingEdge && config.baseline) {
-      errors.push("Conflict warning: Coexistence of a baseline with bleedingEdge strict preset can suppress critical syntax warnings.");
-    }
-
-    return errors;
-  }
 
   // API Route: Generate config and validate strictly
   app.post('/api/config/validate', (req, res) => {
@@ -83,7 +48,7 @@ async function startServer() {
         }
       });
 
-      let systemInstruction = "You are an expert static analysis advisor specializing in PHPStan, nettes/neon formats, and modern PHP (8.0 to 8.5) development. " +
+      let systemInstruction = "You are an expert static analysis advisor specializing in PHPStan, nettes/neon formats, and modern PHP (8.0 to 8.6) development. " +
         "Help the developer design robust configurations, explain the trade-offs of rules, and teach them how to fix PHP errors in a clean style. " +
         "Reference Lars Moelleken's best practices. Keep replies concise, conversational, and highly technical.";
 

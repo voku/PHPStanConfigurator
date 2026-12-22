@@ -4,20 +4,70 @@
  */
 
 import React, { useState } from 'react';
-import { Copy, Check, Terminal, FileCode, Server } from 'lucide-react';
+import { Copy, Check, Terminal, FileCode, Server, ExternalLink } from 'lucide-react';
+import { PhpStanConfig } from '../types';
+import { EXTENSIONS_LIBRARY_BY_ID } from '../data/phpstanExtensionsLibrary';
+import { getEnabledCommunityRulePackages } from '../lib/communityRuleAdvisor';
+import { getLockedParameterKeys, getLowestPhpVersion, toPhpMinorVersion } from '../lib/neon';
+import { resolveSelectedExtensions } from '../lib/phpstanSelections';
 
 interface CiPipelinesProps {
-  level: string;
-  paths: string[];
+  config: PhpStanConfig;
+  onChangeConfig: (update: (prev: PhpStanConfig) => PhpStanConfig) => void;
 }
 
-export function CiPipelines({ level, paths }: CiPipelinesProps) {
-  const [activeTab, setActiveTab] = useState<'github' | 'gitlab' | 'bitbucket'>('github');
-  const [copied, setCopied] = useState(false);
+const FALLBACK_PHP_VERSION = 8.4; // when composer.json decides which versions are analysed
+const PHPSTAN_MIN_PHP_VERSION = 7.4;
 
-  const pathsString = paths.join(' ');
+/**
+ * The analysed version, but never one that phpstan/phpstan or an enabled package cannot be installed on.
+ */
+export function getCiPhpVersion(config: PhpStanConfig): string {
+  const lowestVersion = getLowestPhpVersion(config);
+  const extensionMinimums = resolveSelectedExtensions(config.extensions)
+    .filter((extension) => extension.enabled)
+    .map((extension) => EXTENSIONS_LIBRARY_BY_ID[extension.id].minPhpVersion);
+
+  return Math.max(
+    lowestVersion ? toPhpMinorVersion(lowestVersion) : FALLBACK_PHP_VERSION,
+    PHPSTAN_MIN_PHP_VERSION,
+    ...extensionMinimums,
+    ...getEnabledCommunityRulePackages(config).map((rulePackage) => rulePackage.minPhpVersion)
+  ).toFixed(1);
+}
+
+export function getCiTemplates(config: PhpStanConfig) {
+  const phpVersion = getCiPhpVersion(config);
+  const { tmpDir } = config;
+  const configNote = '# Commit phpstan.neon or phpstan.neon.dist to the project root: it sets the level and the paths.';
+
+  const restoreCacheStep = tmpDir ? `
+      - name: Restore Result Cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${tmpDir} # same as tmpDir in phpstan.neon
+          key: "phpstan-result-cache-\${{ github.run_id }}"
+          restore-keys: "phpstan-result-cache-"
+` : '';
+  const saveCacheStep = tmpDir ? `
+
+      - name: Save Result Cache
+        uses: actions/cache/save@v6
+        if: \${{ !cancelled() }}
+        with:
+          path: ${tmpDir} # same as tmpDir in phpstan.neon
+          key: "phpstan-result-cache-\${{ github.run_id }}"` : '';
+  const gitlabCache = tmpDir ? `
+  cache:
+    key: "phpstan-result-cache-$CI_COMMIT_REF_NAME"
+    fallback_keys:
+      - "phpstan-result-cache-$CI_DEFAULT_BRANCH"
+    paths:
+      - ${tmpDir} # same as tmpDir in phpstan.neon
+    when: 'always'` : '';
 
   const githubYml = `# .github/workflows/phpstan.yml
+${configNote}
 name: PHPStan Static Analysis
 
 on:
@@ -33,59 +83,65 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup PHP Environment
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '${phpVersion}'
           coverage: none
 
       - name: Install Dependencies
         run: composer install --prefer-dist --no-progress --no-interaction
-
+${restoreCacheStep}
       - name: Execute PHPStan Analyzer
-        run: vendor/bin/phpstan analyse --error-format=github --level=${level} ${pathsString}`;
+        run: vendor/bin/phpstan analyse --no-progress${saveCacheStep}`;
 
   const gitlabYml = `# .gitlab-ci.yml
+${configNote}
 stages:
   - test
 
 phpstan_static_analysis:
   stage: test
-  image: php:8.3-cli
+  image: php:${phpVersion}-cli${gitlabCache}
   before_script:
     - apt-get update && apt-get install -y git unzip
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
     - composer install --prefer-dist --no-progress --no-interaction
   script:
-    - vendor/bin/phpstan analyse --level=${level} ${pathsString}
+    - vendor/bin/phpstan analyse --no-progress
   only:
     - merge_requests
     - main`;
 
   const bitbucketYml = `# bitbucket-pipelines.yml
+${configNote}
 pipelines:
   default:
     - step:
         name: PHPStan Analysis
-        image: php:8.3-cli
+        image: php:${phpVersion}-cli
         caches:
           - composer
         script:
           - apt-get update && apt-get install -y git unzip
           - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
           - composer install --prefer-dist --no-progress
-          - vendor/bin/phpstan generate
-          - vendor/bin/phpstan analyse --level=${level} ${pathsString}`;
+          - vendor/bin/phpstan analyse --no-progress`;
 
-  const getActiveCode = () => {
-    switch (activeTab) {
-      case 'github': return githubYml;
-      case 'gitlab': return gitlabYml;
-      case 'bitbucket': return bitbucketYml;
-    }
-  };
+  return { github: githubYml, gitlab: gitlabYml, bitbucket: bitbucketYml };
+}
+
+export function CiPipelines({ config, onChangeConfig }: CiPipelinesProps) {
+  const [activeTab, setActiveTab] = useState<'github' | 'gitlab' | 'bitbucket'>('github');
+  const [copied, setCopied] = useState(false);
+
+  const phpVersion = getCiPhpVersion(config);
+  const ciTemplates = getCiTemplates(config);
+  const isTmpDirLocked = getLockedParameterKeys(config).includes('tmpDir');
+
+  const getActiveCode = () => ciTemplates[activeTab];
 
   const handleCopy = () => {
     navigator.clipboard.writeText(getActiveCode());
@@ -101,13 +157,36 @@ pipelines:
           CI Pipeline Generator
         </h4>
         <span className="text-[10px] bg-slate-50 border border-slate-200 text-slate-600 font-semibold px-2 py-0.5 rounded font-mono">
-          Level {level} synced
+          PHP {phpVersion}
         </span>
       </div>
 
       <p className="text-[11px] text-slate-600 leading-normal">
-        Static analysis is best run on every push. Select your CI framework to grab a preset build script using level <strong className="text-slate-800 font-mono font-semibold">{level}</strong> and targets: <strong className="text-slate-800 font-mono">[{pathsString}]</strong>.
+        Static analysis is best run on every push. Select your CI framework to grab a build script that runs PHPStan on PHP <strong className="text-slate-800 font-mono font-semibold">{phpVersion}</strong> with the exported file, so the level and paths are only set there.
       </p>
+
+      <div className="flex items-start gap-2 text-[11px] text-slate-600 leading-normal">
+        <label className="flex items-start gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            id="ci-result-cache-toggle"
+            checked={!!config.tmpDir}
+            disabled={isTmpDirLocked}
+            onChange={(e) => {
+              const tmpDir = e.target.checked ? 'tmp' : undefined;
+              onChangeConfig((prev) => ({ ...prev, tmpDir }));
+            }}
+            className="mt-0.5 accent-indigo-600 rounded"
+          />
+          <span>
+            <strong className="text-slate-800 font-semibold">Keep the result cache between runs</strong> (GitHub Actions and GitLab CI). Sets <code className="font-mono">tmpDir: {config.tmpDir ?? 'tmp'}</code> in the exported file. Add that directory to your .gitignore.
+          </span>
+        </label>
+        <a href="https://phpstan.org/user-guide/result-cache#setup-in-github-actions" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-indigo-600 hover:underline shrink-0">
+          <span>Docs</span>
+          <ExternalLink className="w-2.5 h-2.5" />
+        </a>
+      </div>
 
       {/* Tabs */}
       <div className="flex flex-wrap sm:flex-nowrap bg-slate-100 border border-slate-200 p-1 rounded-lg text-xs font-mono gap-1">

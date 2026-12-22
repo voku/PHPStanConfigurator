@@ -29,7 +29,7 @@ Always consult and cross-reference these official resources when modifying rules
 | **Developing Extensions** | [https://phpstan.org/developing-extensions/core-concepts](https://phpstan.org/developing-extensions/core-concepts) | Dynamic return types, type-specifying extensions, and custom rules |
 | **PHPStan Online Playground** | [https://phpstan.org/try](https://phpstan.org/try) | Interactive web-based code reproduction and testing tool |
 | **PHPStan Upstream Repository** | [https://github.com/phpstan/phpstan](https://github.com/phpstan/phpstan) | Upstream core analyzer source code and issue tracker |
-| **Config Reference Source** | [https://raw.githubusercontent.com/phpstan/phpstan/2.2.x/website/src/config-reference.md](https://raw.githubusercontent.com/phpstan/phpstan/2.2.x/website/src/config-reference.md) | Upstream markdown file synced by `scripts/sync-phpstan-config-reference.mjs` |
+| **Config Reference Source** | [https://raw.githubusercontent.com/phpstan/phpstan/2.4.x/website/src/config-reference.md](https://raw.githubusercontent.com/phpstan/phpstan/2.4.x/website/src/config-reference.md) | Upstream markdown file synced by `scripts/sync-phpstan-config-reference.mjs` |
 | **Extension Installer** | [https://github.com/phpstan/extension-installer](https://github.com/phpstan/extension-installer) | Composer plugin to automatically discover and register PHPStan extensions |
 | **voku/phpstan-rules** | [https://github.com/voku/phpstan-rules](https://github.com/voku/phpstan-rules) | Opinionated checks for condition assignments, comparisons, and Yoda style |
 | **sidz/phpstan-rules** | [https://github.com/sidz/phpstan-rules](https://github.com/sidz/phpstan-rules) | Detection of magic numbers and unvouched raw strings |
@@ -45,28 +45,34 @@ Always consult and cross-reference these official resources when modifying rules
 ├── server.ts                                   # Local Express development/preview server
 ├── index.html                                  # Single-page app HTML entry point
 ├── scripts/
+│   ├── check-presets.ts                        # Runs real PHPStan on every exported preset (needs PHP and Composer)
 │   └── sync-phpstan-config-reference.mjs       # Upstream config-reference.md syncer
 ├── tests/
 │   ├── app.test.ts                             # SSR and initial render invariants
 │   ├── communityRuleAdvisor.test.ts            # Composer dependency scan & recommendation tests
-│   └── neon.test.ts                            # NEON parser/renderer round-trip tests
+│   ├── configValidation.test.ts                # API validation and alert tests
+│   ├── neon.test.ts                            # NEON parser/renderer round-trip tests
+│   └── presets.test.ts                         # Preset, extension catalog, and CI template invariants
 └── src/
     ├── App.tsx                                 # Primary layout, preset cards, interactive form wizard
     ├── types.ts                                # Core TypeScript types for config, presets, extensions
     ├── data/
-    │   ├── rules.ts                            # Levels, versions (8.5), presets, and rule explanations
+    │   ├── rules.ts                            # Levels, versions (up to 8.6), presets, and rule explanations
+    │   ├── parameterOptions.ts                 # PHPStan parameters with a control in the form (one entry each)
     │   ├── phpstanReference.generated.ts       # Auto-generated upstream config reference snapshot
     │   ├── phpstanExtensionsLibrary.ts         # Extension library catalog & categories
     │   └── communityRulePackages.ts            # Community rule packs and installation mappings
     ├── lib/
     │   ├── neon.ts                             # Deterministic NEON renderer and importer
     │   ├── communityRuleAdvisor.ts             # composer.json analyzer and rule advisor
+    │   ├── configValidation.ts                 # API validation and the alerts next to the exported file
     │   ├── export.ts                           # Composer command generator & guidance blocks
     │   ├── phpstanSelections.ts                # Selection state resolution
     │   └── phpstanExtensions.ts                # Package and include path helpers
     └── components/
         ├── NeonEditor.tsx                      # Syntax-highlighted NEON preview codesheet
-        ├── ExportModal.tsx                     # Export modal with copy, download, and impact alerts
+        ├── ExportModal.tsx                     # Export modal with copy, download, local commands, and impact alerts
+        ├── ParameterOptions.tsx                # Controls for src/data/parameterOptions.ts
         ├── PhpStanExtensionLibrary.tsx         # Extension library catalog & capability hub
         └── CiPipelines.tsx                     # CI scripts (GitHub Actions, GitLab CI, Bitbucket)
 ```
@@ -95,14 +101,18 @@ npm run build:pages
 
 # 6. Sync PHPStan config reference snapshot
 npm run sync:phpstan-config-reference
+
+# 7. Run real PHPStan on the exported presets and on re-exported imports (needs PHP, Composer and network access)
+npm run check:presets
+npm run check:presets -- symfony import-tabs   # only the named ones
 ```
 
 ---
 
 ## 5. Coding & Behavioral Invariants
 
-1. **NEON Round-Trip Fidelity**: Any change to `src/lib/neon.ts` MUST maintain round-trip compatibility between `renderNeon` and `parseNeon`. Verify with `npm test`.
-2. **Upstream Config Reference**: `src/data/phpstanReference.generated.ts` is generated by `scripts/sync-phpstan-config-reference.mjs`. Do not hand-edit generated keys. When adding custom rationale or documentation, enrich `src/data/rules.ts`.
+1. **NEON Round-Trip Fidelity**: Any change to `src/lib/neon.ts` MUST maintain round-trip compatibility between `renderNeon` and `parseNeon`. Verify with `npm test`, and with `npm run check:presets` when the exported file changes.
+2. **Upstream Config Reference**: `src/data/phpstanReference.generated.ts` is generated by `scripts/sync-phpstan-config-reference.mjs`. Do not hand-edit generated keys. When adding custom rationale or documentation, enrich `src/data/rules.ts`. A parameter that only needs a checkbox or a list of values is one entry in `src/data/parameterOptions.ts`: the form, the export, the import and the tests use that list.
 3. **Reference Links in UI**: Whenever presenting a rule, parameter, or extension, provide the direct official reference link (to `phpstan.org` or upstream documentation) with `target="_blank" rel="noreferrer"`.
 4. **Button & Control Sizing**:
    - Primary action buttons: `h-9 px-4 text-xs font-semibold rounded-lg`
