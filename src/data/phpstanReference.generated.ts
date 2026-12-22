@@ -11,13 +11,14 @@ export interface PhpStanReferenceEntry {
   section: string;
   summary: string;
   defaultValue?: string;
+  allowedValues?: readonly string[];
   availableIn?: string;
 }
 
 export const PHPSTAN_CONFIG_REFERENCE_META = {
-  ref: '2.2.x',
-  sourceUrl: 'https://raw.githubusercontent.com/phpstan/phpstan/2.2.x/website/src/config-reference.md',
-  sourceHash: 'f12c05256556981b097bc4d87eea26bb0c28a8cba4dcd591ef02acbb5cfb1bed',
+  ref: '2.4.x',
+  sourceUrl: 'https://raw.githubusercontent.com/phpstan/phpstan/2.4.x/website/src/config-reference.md',
+  sourceHash: 'f4e2efb3544f2d72a93520f6640b3d70cbcca4d1e1cb017dd993aaf0c1cb0ed8',
 } as const;
 
 export const PHPSTAN_CONFIG_REFERENCE = [
@@ -110,6 +111,12 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "summary": "See PHPStan config reference section \"Vague typehints\"."
   },
   {
+    "key": "checkMissingOverrideConstantAttribute",
+    "section": "Stricter analysis",
+    "summary": "Controls whether PHPStan reports missing #[\\Override] attribute on class constants and enum cases that override a constant from a parent class or an implemented interface. This is a PHP 8.6 feature.",
+    "defaultValue": "null"
+  },
+  {
     "key": "checkMissingOverrideMethodAttribute",
     "section": "Stricter analysis",
     "summary": "When set to true, PHPStan reports missing #[\\Override] attribute above methods that override a method coming from their parent classes, implemented interfaces, or abstract method from a used trait.",
@@ -152,6 +159,11 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "section": "Stricter analysis",
     "summary": "When set to true, it reports properties with native types that weren't initialized in the class constructor.",
     "defaultValue": "false"
+  },
+  {
+    "key": "customRulesetUsed",
+    "section": "Custom ruleset",
+    "summary": "See PHPStan config reference section \"Custom ruleset\"."
   },
   {
     "key": "dynamicConstantNames",
@@ -246,6 +258,20 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "summary": "See PHPStan config reference section \"Analysed files\"."
   },
   {
+    "key": "fixer.importNames",
+    "section": "Miscellaneous parameters",
+    "summary": "When a fix applied with --fix adds a class name to a file, PHPStan writes it relative to the existing use statements or the current namespace if possible. Otherwise, when fixer.importNames is true, it adds a new use statement and writes the short class name (unless that short name already means something else in the file). Set it to false to write such class names as fully qualified instead:",
+    "defaultValue": "true",
+    "availableIn": "2.3.5"
+  },
+  {
+    "key": "fixer.preferSelf",
+    "section": "Miscellaneous parameters",
+    "summary": "When set to true, a class name added by a fix applied with --fix that refers to the class it's written in is written as self instead of the class name (in places where self is allowed).",
+    "defaultValue": "false",
+    "availableIn": "2.3.5"
+  },
+  {
     "key": "ignoreErrors",
     "section": "Ignoring errors",
     "summary": "See PHPStan config reference section \"Ignoring errors\"."
@@ -319,6 +345,17 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "key": "pro.tmpDir",
     "section": "PHPStan Pro",
     "summary": "See PHPStan config reference section \"PHPStan Pro\"."
+  },
+  {
+    "key": "projectType",
+    "section": "Miscellaneous parameters",
+    "summary": "Tells PHPStan whether code outside of the analysed paths can extend your classes. With the default open, PHPStan assumes classes outside the project can extend yours (for example, in a library). Protected and public methods that can be overridden keep their declared return and @throws types, unless you turn on checkTooWideReturnTypesInProtectedAndPublicMethods and similar options.",
+    "defaultValue": "open",
+    "allowedValues": [
+      "open",
+      "closed"
+    ],
+    "availableIn": "2.4.0"
   },
   {
     "key": "propertyAlwaysReadTags",
@@ -439,15 +476,25 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "summary": "See PHPStan config reference section \"Discovering symbols\"."
   },
   {
+    "key": "stubFiles",
+    "section": "Stub files",
+    "summary": "See PHPStan config reference section \"Stub files\"."
+  },
+  {
     "key": "tips",
     "section": "Miscellaneous parameters",
-    "summary": "If you want to turn off a tip that PHPStan shows, you can do this in the tips section:",
-    "defaultValue": "true"
+    "summary": "If you want to turn off a tip that PHPStan shows, you can do this in the tips section:"
   },
   {
     "key": "tips.discoveringSymbols",
     "section": "Discovering symbols",
     "summary": "See PHPStan config reference section \"Discovering symbols\"."
+  },
+  {
+    "key": "tips.possiblyImpure",
+    "section": "Miscellaneous parameters",
+    "summary": "When set to true, PHPStan appends a tip to \"always true/false\" condition errors when the condition contains a function or method call whose return value was remembered (treated as pure). The tip suggests annotating the function with @phpstan-impure if it actually has side effects.",
+    "defaultValue": "true"
   },
   {
     "key": "tipsOfTheDay",
@@ -465,6 +512,11 @@ export const PHPSTAN_CONFIG_REFERENCE = [
     "section": "Miscellaneous parameters",
     "summary": "PHPStan by default doesn't differentiate between PHPDoc and native types. It considers them both as certain.",
     "defaultValue": "true"
+  },
+  {
+    "key": "typeAliases",
+    "section": "Type aliases",
+    "summary": "See PHPStan config reference section \"Type aliases\"."
   },
   {
     "key": "universalObjectCratesClasses",
