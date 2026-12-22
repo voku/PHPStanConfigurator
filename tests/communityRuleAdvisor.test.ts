@@ -12,7 +12,7 @@ import {
   setCommunityRulePackageEnabled,
   toggleOptionalRuleInclude,
 } from '../src/lib/communityRuleAdvisor';
-import { getComposerCommand, getComposerPackages, getExportGuidanceBlocks } from '../src/lib/export';
+import { getBaselineCommand, getComposerCommand, getComposerPackages, getExportGuidanceBlocks } from '../src/lib/export';
 import { resolveSelectedExtensions } from '../src/lib/phpstanSelections';
 import { importNeon, renderNeon } from '../src/lib/neon';
 import { COMMUNITY_RULE_PACKAGES } from '../src/data/communityRulePackages';
@@ -366,4 +366,133 @@ test('export names the container and entity manager settings as comments until t
   );
 
   assert.deepEqual(getExportGuidanceBlocks(configured).map((block) => block.packageName), ['phpstan/phpstan-doctrine']);
+});
+
+test('packages that the installer ignores keep their includes', () => {
+  const scan = analyzeComposerDependencies(JSON.stringify({
+    'require-dev': {
+      'phpstan/extension-installer': '^1.4',
+      'phpstan/phpstan-phpunit': '^2.0',
+      'phpstan/phpstan-strict-rules': '^2.0',
+      'ergebnis/phpstan-rules': '^2.0',
+      'shipmonk/phpstan-rules': '^4.0',
+    },
+    extra: { 'phpstan/extension-installer': { ignore: ['phpstan/phpstan-phpunit', 'ergebnis/phpstan-rules'] } },
+  }))!;
+  assert.deepEqual(scan.installerIgnoredPackages, ['phpstan/phpstan-phpunit', 'ergebnis/phpstan-rules']);
+
+  let config = applyDependencyScan(importNeon('includes:\n    - vendor/phpstan/phpstan-phpunit/extension.neon\n'), scan);
+  config = setCommunityRulePackageEnabled(config, 'ergebnis-rules', true);
+  config = setCommunityRulePackageEnabled(config, 'shipmonk-rules', true);
+  const neon = renderNeon(config);
+
+  assert.equal(config.extensions.installationStrategy, 'auto_installer');
+  assert.match(neon, /^# Extensions registered by phpstan\/extension-installer: phpstan\/phpstan-strict-rules, shipmonk\/phpstan-rules$/m);
+  assert.deepEqual(neon.split('\n').filter((line) => line.startsWith('    - ')), [
+    '    - vendor/phpstan/phpstan-phpunit/extension.neon',
+    '    - vendor/ergebnis/phpstan-rules/rules.neon',
+  ]);
+  assert.equal(renderNeon(importNeon(neon)), neon);
+  assert.deepEqual(getComposerPackages(importNeon(neon)).sort(), getComposerPackages(config).sort());
+
+  // The next composer.json decides again.
+  const { installerIgnoredPackages } = applyDependencyScan(config, analyzeComposerDependencies(
+    '{"require-dev": {"phpstan/extension-installer": "*"}, "extra": {"phpstan/extension-installer": {"ignore": "phpstan/phpstan-phpunit"}}}'
+  )!).extensions;
+  assert.deepEqual(installerIgnoredPackages, []);
+});
+
+test('an installer that composer.json does not allow to run needs includes', () => {
+  const imported = importNeon('includes:\n    - vendor/phpstan/phpstan-phpunit/extension.neon\n');
+  const scan = (config: unknown) => analyzeComposerDependencies(JSON.stringify({
+    'require-dev': { 'phpstan/extension-installer': '^1.4', 'phpstan/phpstan-phpunit': '^2.0' },
+    config,
+  }))!;
+  const allowPlugins = (rules: unknown) => scan({ 'allow-plugins': rules });
+
+  // Composer uses the first entry that matches.
+  for (const rules of [
+    false,
+    { 'phpstan/extension-installer': false },
+    { 'phpstan/*': false },
+    { 'PHPStan/*': false, 'phpstan/extension-installer': true },
+    { '*': false },
+  ]) {
+    for (const config of [imported, createConfig()]) {
+      const scanned = applyDependencyScan(config, allowPlugins(rules));
+
+      assert.equal(scanned.extensions.installationStrategy, 'manual_includes', JSON.stringify(rules));
+      assert.match(renderNeon(scanned), /- vendor\/phpstan\/phpstan-phpunit\/extension\.neon/);
+    }
+  }
+  for (const composerJson of [
+    scan(undefined), scan(null), scan({}),
+    ...[true, null, [], {}, { 'phpstan/extension-installer': true }, { '*': true, 'phpstan/extension-installer': false }, { 'phpstan/phpstan': false }].map(allowPlugins),
+  ]) {
+    assert.equal(applyDependencyScan(imported, composerJson).extensions.installationStrategy, 'auto_installer');
+  }
+});
+
+test('an export with only ignored packages still tells the import that the installer is used', () => {
+  const scanned = applyDependencyScan(createConfig(), analyzeComposerDependencies(JSON.stringify({
+    'require-dev': { 'phpstan/extension-installer': '^1.4', 'phpstan/phpstan-phpunit': '^2.0' },
+    extra: { 'phpstan/extension-installer': { ignore: ['phpstan/phpstan-phpunit'] } },
+  }))!);
+  const imported = importNeon(renderNeon(scanned));
+
+  assert.equal(imported.extensions.installationStrategy, 'auto_installer');
+  assert.deepEqual(imported.extensions.installerIgnoredPackages, ['phpstan/phpstan-phpunit']);
+  assert.equal(getComposerCommand(imported), getComposerCommand(scanned));
+  assert.equal(renderNeon(imported), renderNeon(scanned));
+  assert.doesNotMatch(renderNeon(createConfig()), /Extensions registered by/);
+});
+
+test('dependency scan adds no second include of a package that the file includes through another path', () => {
+  const scan = analyzeComposerDependencies(JSON.stringify({
+    'require-dev': { 'phpstan/extension-installer': '^1.4', 'phpstan/phpstan-phpunit': '^2.0', 'voku/phpstan-rules': '^3.8' },
+    extra: { 'phpstan/extension-installer': { ignore: ['phpstan/phpstan-phpunit', 'voku/phpstan-rules'] } },
+  }))!;
+
+  for (const [phpunit, voku] of [
+    ['%rootDir%/../phpstan-phpunit', '%rootDir%/../../voku/phpstan-rules'],
+    ['lib/phpstan/phpstan-phpunit', 'lib/voku/phpstan-rules'],
+  ]) {
+    const includes = [`${phpunit}/extension.neon`, `${voku}/rules.neon`];
+    const scanned = applyDependencyScan(importNeon(`includes:\n${includes.map((path) => `    - ${path}\n`).join('')}`), scan);
+
+    assert.deepEqual(renderNeon(scanned).match(/^    - .*\.neon$/gm), includes.map((path) => `    - ${path}`));
+  }
+
+  // The import enables these packages because of their parameters.
+  for (const [include, parameter] of [
+    ['%rootDir%/../../voku/phpstan-rules/rules.neon', '    voku:\n        checkYodaConditions: true'],
+    ['lib/sidz/phpstan-rules/rules.neon', '    sidzIgnoreNumericStrings: true'],
+  ]) {
+    const imported = importNeon(`includes:\n    - ${include}\nparameters:\n${parameter}\n`);
+    for (const installer of [
+      { extra: { 'phpstan/extension-installer': { ignore: ['voku/phpstan-rules', 'sidz/phpstan-rules'] } } },
+      { config: { 'allow-plugins': { 'phpstan/extension-installer': false } } },
+    ]) {
+      const neon = renderNeon(applyDependencyScan(imported, analyzeComposerDependencies(JSON.stringify({
+        'require-dev': { 'phpstan/extension-installer': '^1.4', 'voku/phpstan-rules': '^3.8', 'sidz/phpstan-rules': '*' }, ...installer,
+      }))!));
+
+      assert.equal(neon.match(new RegExp(include.split('/').slice(-3).join('/'), 'g'))?.length, 1, neon);
+      assert.ok(neon.includes(`    - ${include}\n`) && neon.includes(parameter), neon);
+    }
+  }
+
+  // Another package with the same name, or another file of the package, is no include of it.
+  const other = applyDependencyScan(importNeon('includes:\n    - lib/sidz/phpstan-rules/rules.neon\n    - lib/phpstan/phpstan-phpunit/custom.neon\n'), scan);
+  assert.match(renderNeon(other), /- vendor\/voku\/phpstan-rules\/rules\.neon/);
+  assert.match(renderNeon(other), /- vendor\/phpstan\/phpstan-phpunit\/extension\.neon/);
+});
+
+test('baseline command passes the path as one argument', () => {
+  const commandFor = (path: string) => getBaselineCommand({ ...createConfig(), baseline: { path } });
+
+  assert.equal(commandFor('phpstan-baseline.neon'), 'vendor/bin/phpstan analyse --generate-baseline');
+  assert.equal(commandFor('build/baseline.neon'), 'vendor/bin/phpstan analyse --generate-baseline build/baseline.neon');
+  assert.equal(commandFor('build/phpstan baseline.neon'), "vendor/bin/phpstan analyse --generate-baseline 'build/phpstan baseline.neon'");
+  assert.equal(commandFor("it's $HOME.neon"), "vendor/bin/phpstan analyse --generate-baseline 'it'\\''s $HOME.neon'");
 });

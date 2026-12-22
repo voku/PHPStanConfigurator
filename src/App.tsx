@@ -34,7 +34,7 @@ import {
 import { PhpStanConfig, Preset, Extensions, BaselineConfig } from './types';
 import { PARAMETER_OPTIONS } from './data/parameterOptions';
 import { DEFAULT_CONFIG, PRESETS, PHP_VERSIONS, PHPSTAN_LEVEL_GUARDS, RULE_EXPLANATIONS } from './data/rules';
-import { renderNeon, importNeon, setPhpVersion, formatPhpVersion } from './lib/neon';
+import { renderNeon, importNeon, setPhpVersion, formatPhpVersion, getOptionValue } from './lib/neon';
 import { getConfigAlerts } from './lib/configValidation';
 
 import { NeonEditor } from './components/NeonEditor';
@@ -129,11 +129,17 @@ export default function App() {
         throw new Error('Could not read package properties from keys "require" or "require-dev".');
       }
 
-      const enabledBefore = resolveSelectedExtensions(config.extensions).filter(ext => ext.enabled).map(ext => ext.id);
-      const detectedList = dependencyScan.detectedExtensionIds.filter(id => !enabledBefore.includes(id));
-      const installerNote = dependencyScan.hasExtensionInstaller
-        ? ' Found phpstan/extension-installer, so extensions are activated by the installer and get no includes.'
-        : '';
+      const getEnabledIds = ({ extensions }: PhpStanConfig) => resolveSelectedExtensions(extensions).filter(ext => ext.enabled).map(ext => ext.id);
+      const enabledBefore = getEnabledIds(config);
+      const detectedList = getEnabledIds(applyDependencyScan(config, dependencyScan)).filter(id => !enabledBefore.includes(id));
+      const ignoredPackages = dependencyScan.installerIgnoredPackages;
+      let installerNote = '';
+      if (dependencyScan.hasExtensionInstaller) {
+        installerNote = ' Found phpstan/extension-installer, so extensions are activated by the installer and get no includes'
+          + `${ignoredPackages.length > 0 ? `, except the ones that composer.json tells it to ignore: ${ignoredPackages.join(', ')}` : ''}.`;
+      } else if (dependencyScan.isExtensionInstallerDeclined) {
+        installerNote = ' composer.json does not allow phpstan/extension-installer to run, so extensions are activated by includes.';
+      }
 
       setConfig(prev => applyDependencyScan(prev, dependencyScan));
 
@@ -301,7 +307,7 @@ export default function App() {
     config.strictRules.reportIgnoresWithoutComments,
     config.strictRules.checkImplicitMixed,
     config.strictRules.checkBenevolentUnionTypes,
-    ...PARAMETER_OPTIONS.map(({ key, values }) => (config.parameterOptions?.[key] ?? values[0]) !== values[0]),
+    ...PARAMETER_OPTIONS.map((option) => getOptionValue(config, option) !== option.values[0]),
   ].filter(Boolean).length;
 
   const activePreset = PRESETS.find(p => p.id === activePresetId);

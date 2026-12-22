@@ -57,6 +57,23 @@ export function resolveSelectedExtensions(extensions: Extensions): SelectedExten
   });
 }
 
+/**
+ * PHPStan rejects files included twice, so packages that phpstan/extension-installer registers get no includes.
+ */
+export function needsIncludes(extensions: Extensions, packageName: string): boolean {
+  return extensions.installationStrategy === 'manual_includes' || (extensions.installerIgnoredPackages ?? []).includes(packageName);
+}
+
+/**
+ * True if a custom include already loads the file (vendor/<package>/<file>) through a path that the import does not
+ * recognise, e.g. %rootDir%/../phpstan-phpunit/extension.neon or a custom vendor-dir.
+ */
+export function isIncludedByHand(extensions: Extensions, vendorPath: string): boolean {
+  return extensions.customIncludes.some((path) => (
+    path.replace('%rootDir%/../', '/phpstan/').endsWith(vendorPath.slice('vendor'.length))
+  ));
+}
+
 export function resolveSelectedCommunityPackages(extensions: Extensions): SelectedCommunityRulePackage[] {
   return extensions.communityPackages ?? [];
 }

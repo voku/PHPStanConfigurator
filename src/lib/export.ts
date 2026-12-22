@@ -8,7 +8,7 @@ import { getParameterOptionSince, PARAMETER_OPTIONS } from '../data/parameterOpt
 import { EXTENSIONS_LIBRARY } from '../data/phpstanExtensionsLibrary';
 import { getEnabledCommunityRulePackages } from './communityRuleAdvisor';
 import { getExtensionComposerPackage } from './phpstanExtensions';
-import { resolveSelectedExtensions } from './phpstanSelections';
+import { needsIncludes, resolveSelectedExtensions } from './phpstanSelections';
 
 // Composer only runs plugins the project allows. In a terminal it asks, in a script it stops with an error.
 export const ALLOW_INSTALLER_COMMAND = 'composer config allow-plugins.phpstan/extension-installer true';
@@ -69,10 +69,17 @@ export function getComposerCommand(config?: PhpStanConfig): string {
   return `composer require --dev ${packages.join(' ')}`;
 }
 
+/**
+ * Quotes the value only if a shell would split or expand it.
+ */
+function toShellArgument(value: string): string {
+  return /^[\w./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 export function getBaselineCommand(config?: PhpStanConfig): string {
   const path = config?.baseline?.path.trim() || DEFAULT_BASELINE_PATH;
 
-  return `vendor/bin/phpstan analyse --generate-baseline${path === DEFAULT_BASELINE_PATH ? '' : ` ${path}`}`;
+  return `vendor/bin/phpstan analyse --generate-baseline${path === DEFAULT_BASELINE_PATH ? '' : ` ${toShellArgument(path)}`}`;
 }
 
 export interface LocalCommand {
@@ -114,7 +121,6 @@ export function getExportGuidanceBlocks(config?: PhpStanConfig): ExportGuidanceB
     return [];
   }
 
-  const strategy = config.extensions.installationStrategy || 'auto_installer';
   const importedLines = (config.importedRawBlocks?.parameterBlocks ?? []).flatMap((block) => block.lines);
   const enabledExtensionIds = resolveSelectedExtensions(config.extensions)
     .filter((extension) => extension.enabled)
@@ -131,7 +137,7 @@ export function getExportGuidanceBlocks(config?: PhpStanConfig): ExportGuidanceB
     .map((rulePackage) => {
       const lines: string[] = [];
 
-      if (strategy === 'manual_includes' && rulePackage.includes.length === 0) {
+      if (needsIncludes(config.extensions, rulePackage.packageName) && rulePackage.includes.length === 0) {
         lines.push('Include path intentionally not generated because the package consists of several rule sets.');
       }
 

@@ -61,6 +61,7 @@ test('a custom vendor include is only a conflict if the extension installer is u
   }
   assert.deepEqual(alertsFor({ customIncludes, installationStrategy: 'manual_includes' }), []);
   assert.deepEqual(alertsFor({ customIncludes: ['phpstan-shared.neon'], installationStrategy: 'auto_installer' }), []);
+  assert.deepEqual(alertsFor({ customIncludes, installerIgnoredPackages: ['acme/phpstan-rules'] }), []);
 });
 
 test('an assumed activation mode is questioned as soon as an extension depends on it', () => {

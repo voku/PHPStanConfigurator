@@ -49,6 +49,15 @@ test('every parameter option has a control and a direct link to its documentatio
   assert.match(html, /aria-pressed="true"[^>]*>open</);
   assert.match(render({ ...DEFAULT_CONFIG, parameterOptions: { projectType: 'closed' } }), /aria-pressed="true"[^>]*>closed</);
   assert.doesNotMatch(html, /disabled/);
+
+  const printf = /id="parameter-option-checkStrictPrintfPlaceholderTypes"[^>]*checked=""/;
+  const strict: PhpStanConfig = {
+    ...DEFAULT_CONFIG,
+    extensions: { ...DEFAULT_CONFIG.extensions, selectedExtensions: [{ id: 'strict-rules', enabled: true, selectedIncludes: ['rules.neon'] }] },
+  };
+  assert.doesNotMatch(html, printf);
+  assert.match(render(strict), printf);
+  assert.doesNotMatch(render({ ...strict, parameterOptions: { checkStrictPrintfPlaceholderTypes: 'false' } }), printf);
   assert.match(render(importNeon('parameters:\n    fixer: {preferSelf: true}\n')), /id="parameter-option-fixer\.preferSelf" disabled/);
 });
 

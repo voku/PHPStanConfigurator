@@ -8,7 +8,7 @@ import { ExternalLink } from 'lucide-react';
 import { ParameterOption, PhpStanConfig } from '../types';
 import { getParameterOptionSince, isBooleanOption, PARAMETER_OPTIONS } from '../data/parameterOptions';
 import { RULE_EXPLANATIONS } from '../data/rules';
-import { getLockedParameterKeys, setParameterOption } from '../lib/neon';
+import { getLockedParameterKeys, getOptionValue, setParameterOption } from '../lib/neon';
 
 interface ParameterOptionsProps {
   config: PhpStanConfig;
@@ -26,7 +26,7 @@ export function ParameterOptions({ config, group, onChangeConfig, onHoverRule }:
   return (
     <>
       {PARAMETER_OPTIONS.filter((option) => option.group === group).map((option) => {
-        const value = config.parameterOptions?.[option.key] ?? option.values[0];
+        const value = getOptionValue(config, option);
         const since = getParameterOptionSince(option);
         const isLocked = lockedKeys.includes(option.key.split('.')[0]);
         const setValue = (newValue: string) => onChangeConfig((prev) => setParameterOption(prev, option, newValue));

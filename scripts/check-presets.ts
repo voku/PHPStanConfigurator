@@ -2,7 +2,7 @@
  * Runs the real PHPStan on what the app exports, each time in a new project outside this repository:
  * - every preset, and every rule pack on top of the default, has to pass in both activation modes
  * - an imported file has to result in the same PHPStan parameters after the re-export
- * - PHPStan has to know every parameter that the form can set
+ * - PHPStan has to know every parameter that the form can set, and use the values that the form shows for the other ones
  *
  * Needs PHP, Composer and network access. Names limit the run: npm run check:presets -- symfony import-tabs
  */
@@ -15,10 +15,10 @@ import { dirname, join } from 'node:path';
 import { COMMUNITY_RULE_PACKAGES } from '../src/data/communityRulePackages';
 import { PARAMETER_OPTIONS } from '../src/data/parameterOptions';
 import { DEFAULT_CONFIG, PRESETS } from '../src/data/rules';
-import { setCommunityRulePackageEnabled } from '../src/lib/communityRuleAdvisor';
+import { analyzeComposerDependencies, applyDependencyScan, setCommunityRulePackageEnabled } from '../src/lib/communityRuleAdvisor';
 import { ALLOW_INSTALLER_COMMAND, getComposerCommand, getComposerPackages } from '../src/lib/export';
-import { importNeon, renderNeon } from '../src/lib/neon';
-import { DEFAULT_SELECTED_EXTENSIONS } from '../src/lib/phpstanSelections';
+import { getOptionValue, importNeon, renderNeon } from '../src/lib/neon';
+import { DEFAULT_SELECTED_EXTENSIONS, needsIncludes } from '../src/lib/phpstanSelections';
 import { PhpStanConfig } from '../src/types';
 
 interface ImportSample {
@@ -70,7 +70,7 @@ parameters:
 		reportDuplicateNativeComparisons: no
 		classesNotInIfConditions:
 			- App\\ValueObject
-		classesForCheckStringToIntCast: ['App\\Repository']
+		classesForCheckStringToIntCast: ['App\\Repository', "App\\\\Gateway"]
 	sidzIgnoreMagicNumbers: []
 `,
   },
@@ -132,7 +132,7 @@ function installPackages(project: string, config: PhpStanConfig): void {
 
   const packages = getComposerPackages(config);
   if (packages.includes(INSTALLER)) {
-    checkRegisteredExtensions(project, packages.filter((name) => name !== INSTALLER));
+    checkRegisteredExtensions(project, packages.filter((name) => name !== INSTALLER && !needsIncludes(config.extensions, name)));
   }
 }
 
@@ -227,6 +227,26 @@ function checkWordPress(project: string, installationStrategy: PhpStanConfig['ex
   run(`${PHPSTAN} analyse --no-progress`, project);
 }
 
+/**
+ * The file includes the package that the installer ignores, but none that the installer registers.
+ */
+function checkInstallerIgnoreList(project: string): void {
+  const composerJson = JSON.stringify({
+    'require-dev': { [INSTALLER]: '*', 'phpstan/phpstan-phpunit': '*', 'phpstan/phpstan-strict-rules': '*' },
+    extra: { [INSTALLER]: { ignore: ['phpstan/phpstan-phpunit'] } },
+  });
+  const config = applyDependencyScan({ ...DEFAULT_CONFIG, paths: ['src'] }, analyzeComposerDependencies(composerJson)!);
+
+  write(project, 'composer.json', composerJson);
+  write(project, 'src/check.php', '<?php\n');
+  write(project, 'phpstan.neon', renderNeon(config));
+
+  installPackages(project, config);
+  const parameters = JSON.parse(run(`${PHPSTAN} dump-parameters --json`, project));
+  assert.ok(parameters.phpunit, 'phpstan-phpunit is not loaded');
+  assert.ok(parameters.strictRules, 'phpstan-strict-rules is not loaded');
+}
+
 const phpVersion = Number(run('php -r "echo PHP_MAJOR_VERSION . \'.\' . PHP_MINOR_VERSION;"', process.cwd()));
 const checks = new Map<string, (project: string) => void>();
 
@@ -263,6 +283,20 @@ checks.set('parameter-options', (project) => {
   const parameterOptions = Object.fromEntries(PARAMETER_OPTIONS.map(({ key, values }) => [key, values[values.length - 1]]));
   checkParameters(project, { ...DEFAULT_CONFIG, phpVersion: '80600', parameterOptions }, { ...parameterOptions, phpVersion: '80600' });
 });
+for (const bleedingEdge of [false, true]) {
+  checks.set(`inherited-options:${bleedingEdge ? 'bleeding-edge' : 'stable'}`, (project) => {
+    const config: PhpStanConfig = {
+      ...DEFAULT_CONFIG,
+      strictRules: { ...DEFAULT_CONFIG.strictRules, bleedingEdge },
+      extensions: {
+        ...DEFAULT_CONFIG.extensions,
+        selectedExtensions: DEFAULT_SELECTED_EXTENSIONS.map((extension) => ({ ...extension, enabled: extension.id === 'strict-rules' })),
+      },
+    };
+    checkParameters(project, config, Object.fromEntries(PARAMETER_OPTIONS.map((option) => [option.key, getOptionValue(config, option)])));
+  });
+}
+checks.set('installer-ignore-list', checkInstallerIgnoreList);
 checks.set('import-phpstan-1', (project) => {
   const config = importNeon(
     'parameters:\n    level: 5\n    paths: [src]\n    excludes_analyse:\n        - src/Fixtures/*\n'

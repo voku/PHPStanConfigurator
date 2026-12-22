@@ -4,6 +4,7 @@
  */
 
 import { COMMUNITY_RULE_PACKAGES } from '../data/communityRulePackages';
+import { EXTENSIONS_LIBRARY_BY_ID } from '../data/phpstanExtensionsLibrary';
 import {
   CommunityRulePackage,
   CommunityRuleRecommendation,
@@ -11,7 +12,8 @@ import {
   PhpStanConfig,
   SelectedCommunityRulePackage,
 } from '../types';
-import { resolveSelectedCommunityPackages, resolveSelectedExtensions } from './phpstanSelections';
+import { getExtensionIncludeBasePath } from './phpstanExtensions';
+import { isIncludedByHand, needsIncludes, resolveSelectedCommunityPackages, resolveSelectedExtensions } from './phpstanSelections';
 
 const RECOMMENDATION_WEIGHT: Record<CommunityRuleRecommendation['recommendation'], number> = {
   off: 0,
@@ -66,6 +68,22 @@ function matchesPackagePrefix(packageNames: string[], prefix: string): boolean {
   return packageNames.some((packageName) => packageName.startsWith(prefix));
 }
 
+/**
+ * Composer uses the first entry that matches. It writes "false" if the user declines a plugin, which is then installed
+ * but never runs. Without a matching entry Composer still asks.
+ */
+function isPluginDeclined(allowPlugins: unknown, packageName: string): boolean {
+  if (typeof allowPlugins !== 'object' || allowPlugins === null) {
+    return allowPlugins === false;
+  }
+
+  const rule = Object.entries(allowPlugins).find(([pattern]) => (
+    new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`, 'i').test(packageName)
+  ));
+
+  return rule !== undefined && rule[1] !== true;
+}
+
 export function analyzeComposerDependencies(input: string): DependencyScanResult | null {
   if (!input.trim()) {
     return null;
@@ -87,6 +105,10 @@ export function analyzeComposerDependencies(input: string): DependencyScanResult
   const require = typeof parsedRecord.require === 'object' && parsedRecord.require !== null ? parsedRecord.require as Record<string, string> : {};
   const requireDev = typeof parsedRecord['require-dev'] === 'object' && parsedRecord['require-dev'] !== null ? parsedRecord['require-dev'] as Record<string, string> : {};
   const packageNames = Array.from(new Set([...Object.keys(require), ...Object.keys(requireDev)])).sort();
+  const extra = parsedRecord.extra as Record<string, { ignore?: unknown } | null> | null | undefined;
+  const installerIgnoredPackages = extra?.['phpstan/extension-installer']?.ignore;
+  const allowPlugins = (parsedRecord.config as Record<string, unknown> | null | undefined)?.['allow-plugins'];
+  const isExtensionInstallerDeclined = isPluginDeclined(allowPlugins, 'phpstan/extension-installer');
 
   const frameworks = {
     laravel: packageNames.includes('laravel/framework'),
@@ -140,19 +162,37 @@ export function analyzeComposerDependencies(input: string): DependencyScanResult
     alreadyInstalledCommunityPackageIds,
     notes,
     hasStrictRules: packageNames.includes('phpstan/phpstan-strict-rules'),
-    hasExtensionInstaller: packageNames.includes('phpstan/extension-installer'),
+    hasExtensionInstaller: packageNames.includes('phpstan/extension-installer') && !isExtensionInstallerDeclined,
+    isExtensionInstallerDeclined,
+    installerIgnoredPackages: Array.isArray(installerIgnoredPackages)
+      ? installerIgnoredPackages.filter((name) => typeof name === 'string')
+      : [],
     frameworks,
   };
+}
+
+function getKnownFiles(extensionId: string): string[] {
+  return (EXTENSIONS_LIBRARY_BY_ID[extensionId]?.includes ?? []).map((file) => `${getExtensionIncludeBasePath(extensionId)}/${file}`);
 }
 
 export function applyDependencyScan(config: PhpStanConfig, dependencyScan: DependencyScanResult): PhpStanConfig {
   const selectedExtensions = resolveSelectedExtensions(config.extensions).map((extension) => ({
     ...extension,
-    enabled: extension.enabled || dependencyScan.detectedExtensionIds.includes(extension.id),
+    enabled: extension.enabled || (
+      dependencyScan.detectedExtensionIds.includes(extension.id)
+      && !getKnownFiles(extension.id).some((path) => isIncludedByHand(config.extensions, path))
+    ),
   }));
   const isEnabled = (extensionId: string) => selectedExtensions.some(
     (extension) => extension.id === extensionId && extension.enabled
   );
+  let { installationStrategy } = config.extensions;
+  if (dependencyScan.hasExtensionInstaller) {
+    // The installer registers all extensions that it does not ignore, so generated includes would be duplicates.
+    installationStrategy = 'auto_installer';
+  } else if (dependencyScan.isExtensionInstallerDeclined) {
+    installationStrategy = 'manual_includes';
+  }
 
   return {
     ...config,
@@ -161,10 +201,8 @@ export function applyDependencyScan(config: PhpStanConfig, dependencyScan: Depen
       doctrine: isEnabled('doctrine'),
       symfony: isEnabled('symfony'),
       larastan: isEnabled('larastan'),
-      // The installer registers every extension itself, so generated includes would be duplicates.
-      installationStrategy: dependencyScan.hasExtensionInstaller
-        ? 'auto_installer'
-        : config.extensions.installationStrategy,
+      installationStrategy,
+      installerIgnoredPackages: dependencyScan.installerIgnoredPackages,
       isStrategyAssumed: false,
       selectedExtensions,
     },
@@ -191,6 +229,7 @@ export function getCommunityRuleIncludePaths(config: PhpStanConfig): string[] {
   return Array.from(
     new Set(
       getEnabledCommunityRulePackages(config)
+        .filter((rulePackage) => needsIncludes(config.extensions, rulePackage.packageName))
         .flatMap((rulePackage) => rulePackage.includes)
         .filter((includePath) => includePath.trim().length > 0)
     )

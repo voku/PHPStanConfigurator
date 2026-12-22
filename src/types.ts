@@ -16,6 +16,7 @@ export interface ParameterOption {
   key: string; // e.g. "projectType", or "fixer.importNames" for a nested parameter
   group: 'strictness' | 'fixer';
   values: string[]; // as written in NEON, the default first
+  turnedOnByStrictRules?: 'always' | 'withBleedingEdge'; // phpstan-strict-rules replaces the default with true
   label: string;
   description: string;
   note: string;
@@ -71,7 +72,9 @@ export interface DependencyScanResult {
   alreadyInstalledCommunityPackageIds: string[];
   notes: string[];
   hasStrictRules: boolean;
-  hasExtensionInstaller: boolean;
+  hasExtensionInstaller: boolean; // and composer.json does not forbid it to run
+  isExtensionInstallerDeclined: boolean;
+  installerIgnoredPackages: string[];
   frameworks: {
     laravel: boolean;
     symfony: boolean;
@@ -113,6 +116,7 @@ export interface Extensions {
   customIncludes: string[];
   installationStrategy?: InstallationStrategy;
   isStrategyAssumed?: boolean; // true if an import had to guess the strategy, until the user or composer.json settles it
+  installerIgnoredPackages?: string[]; // "extra.phpstan/extension-installer.ignore" of composer.json
   vendorPrefix?: string; // Path from an imported config to the directory that holds vendor/, e.g. "../"
   selectedExtensions?: SelectedExtension[];
   communityPackages?: SelectedCommunityRulePackage[];

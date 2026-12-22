@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  getLockedParameterKeys, getLowestPhpVersion, importNeon, parseNeon, renderNeon, setParameterOption, setPhpVersion, toPhpMinorVersion,
+  getInheritedOptionValue, getLockedParameterKeys, getLowestPhpVersion, importNeon, parseNeon, renderNeon, setParameterOption, setPhpVersion,
+  toPhpMinorVersion,
 } from '../src/lib/neon';
 import { getComposerCommand } from '../src/lib/export';
 import { DEFAULT_CONFIG, RULE_EXPLANATIONS, VOKU_DEFAULTS } from '../src/data/rules';
+import { PhpStanConfig } from '../src/types';
 import { getParameterOptionSince, PARAMETER_OPTIONS } from '../src/data/parameterOptions';
 import { EXTENSIONS_LIBRARY } from '../src/data/phpstanExtensionsLibrary';
 import { PHPSTAN_CONFIG_REFERENCE_BY_KEY } from '../src/data/phpstanReference.generated';
@@ -391,11 +393,13 @@ test('importNeon trusts the installer comment of an export over an unknown vendo
   assert.equal(getComposerCommand(imported), getComposerCommand(config));
   assert.equal(renderNeon(imported), neon);
 
-  // A known extension file that is included by hand still means manual mode.
-  assert.equal(
-    importNeon(neon.replace('vendor/acme/cs/phpstan.neon', 'vendor/phpstan/phpstan-mockery/extension.neon')).extensions.installationStrategy,
-    'manual_includes'
-  );
+  // PHPStan would reject a known extension file in this list, unless the installer ignores its package.
+  const mixedNeon = neon.replace('vendor/acme/cs/phpstan.neon', 'vendor/phpstan/phpstan-mockery/extension.neon');
+  const mixed = importNeon(mixedNeon);
+
+  assert.equal(mixed.extensions.installationStrategy, 'auto_installer');
+  assert.deepEqual(mixed.extensions.installerIgnoredPackages, ['phpstan/phpstan-mockery']);
+  assert.equal(renderNeon(mixed), mixedNeon);
 });
 
 test('voku and sidz parameters are exported only together with their package', () => {
@@ -618,4 +622,81 @@ test('importNeon keeps a bundled call list as custom include when the package it
 
   assert.deepEqual(imported.extensions.customIncludes, ['vendor/spaze/phpstan-disallowed-calls/disallowed-loose-calls.neon']);
   assert.doesNotMatch(renderNeon(imported), /phpstan-disallowed-calls\/extension\.neon/);
+});
+
+test('imported list items keep the value that PHPStan reads from their quotes', () => {
+  const classesOf = (item: string) => {
+    const neon = `parameters:\n    voku:\n        classesForCheckStringToIntCast:\n            - ${item}\n`;
+    return { neon, config: importNeon(neon) };
+  };
+
+  for (const [item, className] of [
+    ['"App\\\\Repository"', 'App\\Repository'],
+    ["'App\\Repository'", 'App\\Repository'],
+    ['App\\Repository', 'App\\Repository'],
+    ['"a\\/b"', 'a/b'],
+    ["'it''s'", "it's"],
+  ]) {
+    const { config } = classesOf(item);
+
+    assert.deepEqual(config.extensions.vokuParameters?.classesForCheckStringToIntCast, [className], item);
+    assert.match(renderNeon(config), new RegExp(`^ {12}- ${className.replaceAll('\\', '\\\\')}$`, 'm'), item);
+  }
+
+  // Every other escape is exported as imported.
+  for (const item of ['"App\\x41"', '"tab\\tstop"', '"App\\\\\\"Repository"']) {
+    const { neon, config } = classesOf(item);
+
+    assert.equal(config.extensions.vokuParameters, undefined, item);
+    assert.ok(renderNeon(config).includes(neon.split('\n').slice(1).join('\n').trimEnd()), item);
+  }
+
+  assert.deepEqual(importNeon('parameters:\n    paths: ["src\\\\Sub", "lib"]\n').paths, ['src\\Sub', 'lib']);
+
+  // Without quotes NEON would read another type, or PHPStan an optional path.
+  for (const item of ["'2024'", '"8.4"', "'-1e3'", "'0x1F'", "'2024-01-31'", "'true'", '"No"', "'NULL'", "'src (?)'"]) {
+    assert.ok(renderNeon(importNeon(`parameters:\n    paths:\n        - ${item}\n`)).includes(`        - ${item}\n`), item);
+  }
+  for (const item of ["'2024-src'", "'3rdparty'", "'nullable'", "'v8.4'"]) {
+    assert.deepEqual(importNeon(`parameters:\n    paths:\n        - ${item}\n`).paths, [item.slice(1, -1)], item);
+  }
+});
+
+test('a hash inside a word starts no comment', () => {
+  const pathsOf = (lines: string) => importNeon(`parameters:\n    paths:${lines}\n`).paths;
+
+  assert.deepEqual(pathsOf('\n        - src/C#lib\n        - src # main\n        - "lib"# more\n        - #\n'), ['src/C#lib', 'src', 'lib']);
+  assert.deepEqual(pathsOf(' [src/C#lib, app] # all'), ['src/C#lib', 'app']);
+  assert.deepEqual(importNeon(renderNeon({ ...createConfig(), paths: ['src/C#lib'] })).paths, ['src/C#lib']);
+});
+
+test('a parameter that phpstan-strict-rules turns on can be turned off', () => {
+  const withStrictRules = (enabled: boolean, bleedingEdge = false): PhpStanConfig => {
+    const config = createConfig();
+    return {
+      ...config,
+      strictRules: { ...config.strictRules, bleedingEdge },
+      extensions: { ...config.extensions, selectedExtensions: [{ id: 'strict-rules', enabled, selectedIncludes: ['rules.neon'] }] },
+    };
+  };
+  const optionOf = (key: string) => PARAMETER_OPTIONS.find((option) => option.key === key)!;
+  const printf = optionOf('checkStrictPrintfPlaceholderTypes');
+  const arrayKey = optionOf('reportNonIntStringArrayKey');
+
+  // From rules.neon of phpstan-strict-rules, the only package in this app that sets such a parameter.
+  const inherited = [withStrictRules(false), withStrictRules(false, true), withStrictRules(true), withStrictRules(true, true)]
+    .map((config) => PARAMETER_OPTIONS.filter((option) => getInheritedOptionValue(config, option) !== option.values[0]).map(({ key }) => key));
+  assert.deepEqual(inherited, [[], [], [printf.key], [arrayKey.key, printf.key]]);
+
+  for (const directory of ['%rootDir%/..', 'lib/phpstan']) {
+    const byHand = importNeon(`includes:\n    - ${directory}/phpstan-strict-rules/rules.neon\n`);
+    assert.equal(getInheritedOptionValue(byHand, printf), 'true', directory);
+  }
+
+  const off = setParameterOption(withStrictRules(true), printf, 'false');
+  assert.match(renderNeon(off), /^ {4}checkStrictPrintfPlaceholderTypes: false/m);
+  assert.doesNotMatch(renderNeon(setParameterOption(off, printf, 'true')), /checkStrictPrintfPlaceholderTypes/);
+  assert.match(renderNeon(setParameterOption(withStrictRules(true), arrayKey, 'true')), /^ {4}reportNonIntStringArrayKey: true/m);
+  assert.match(renderNeon(setParameterOption(withStrictRules(true, true), arrayKey, 'false')), /^ {4}reportNonIntStringArrayKey: false/m);
+  assert.doesNotMatch(renderNeon(setParameterOption(withStrictRules(false), printf, 'false')), /checkStrictPrintfPlaceholderTypes/);
 });

@@ -6,7 +6,7 @@
 import { PhpStanConfig } from '../types';
 import { getCommunityRuleIncludePaths } from './communityRuleAdvisor';
 import { getLockedParameterKeys } from './neon';
-import { resolveSelectedExtensions } from './phpstanSelections';
+import { needsIncludes, resolveSelectedExtensions } from './phpstanSelections';
 
 /**
  * Strict DTO validation of an API request.
@@ -71,8 +71,11 @@ export function getConfigAlerts(config: PhpStanConfig): string[] {
   }
 
   // Check custom includes that the extension installer may register as well
-  const vendorIncludes = config.extensions.customIncludes.filter(inc => /(^|\/)vendor\//.test(inc));
-  if (config.extensions.installationStrategy !== 'manual_includes' && vendorIncludes.length > 0) {
+  const vendorIncludes = config.extensions.customIncludes.filter(inc => {
+    const packageName = /(?:^|\/)vendor\/([^/]+\/[^/]+)/.exec(inc)?.[1];
+    return packageName !== undefined && !needsIncludes(config.extensions, packageName);
+  });
+  if (vendorIncludes.length > 0) {
     alerts.push(`PHPStan stops if a file is included twice. Remove "${vendorIncludes[0]}" from the custom includes if phpstan/extension-installer already registers it.`);
   }
 
