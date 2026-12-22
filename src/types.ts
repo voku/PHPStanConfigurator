@@ -75,6 +75,7 @@ export interface DependencyScanResult {
   hasExtensionInstaller: boolean; // and composer.json does not forbid it to run
   isExtensionInstallerDeclined: boolean;
   installerIgnoredPackages: string[];
+  vendorDir?: string; // config.vendor-dir
   frameworks: {
     laravel: boolean;
     symfony: boolean;
@@ -117,7 +118,8 @@ export interface Extensions {
   installationStrategy?: InstallationStrategy;
   isStrategyAssumed?: boolean; // true if an import had to guess the strategy, until the user or composer.json settles it
   installerIgnoredPackages?: string[]; // "extra.phpstan/extension-installer.ignore" of composer.json
-  vendorPrefix?: string; // Path from an imported config to the directory that holds vendor/, e.g. "../"
+  vendorDir?: string; // Vendor directory in the includes of the imported file, e.g. "../vendor"
+  composerVendorDir?: string; // config.vendor-dir of the scanned composer.json, if the imported file does not name one
   selectedExtensions?: SelectedExtension[];
   communityPackages?: SelectedCommunityRulePackage[];
   vokuParameters?: VokuParameters;

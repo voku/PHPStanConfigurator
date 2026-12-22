@@ -11,7 +11,7 @@ import { getParameterOptionSince, isBooleanOption, PARAMETER_OPTIONS } from '../
 import { EXTENSIONS_LIBRARY } from '../data/phpstanExtensionsLibrary';
 import { SIDZ_PRESETS, VOKU_DEFAULTS } from '../data/rules';
 import { getExtensionComposerPackage, getExtensionIncludeBasePath } from './phpstanExtensions';
-import { DEFAULT_SELECTED_EXTENSIONS, isIncludedByHand, needsIncludes, resolveSelectedExtensions } from './phpstanSelections';
+import { DEFAULT_SELECTED_EXTENSIONS, expandRootDir, isIncludedByHand, needsIncludes, resolveSelectedExtensions } from './phpstanSelections';
 import { getCommunityRuleIncludePaths, getOptionalRuleIncludePaths } from './communityRuleAdvisor';
 import { getComposerPackages, getExportGuidanceCommentLines } from './export';
 
@@ -35,7 +35,12 @@ export function renderNeon(config: PhpStanConfig, presetName: string = 'Modern W
   lines.push('# This file intentionally avoids PHPStan 1.x-only configuration options.');
   const extensionPackages = getComposerPackages(config).filter((name) => name !== 'phpstan/extension-installer');
   if (config.extensions.installationStrategy !== 'manual_includes' && extensionPackages.length > 0) {
-    const installerPackages = extensionPackages.filter((name) => !needsIncludes(config.extensions, name));
+    // The installer would load a package a second time that a custom include loads.
+    const packagesIncludedByHand = config.extensions.customIncludes.map(parseVendorInclude)
+      .map((inc) => (inc && isInstallerRegisteredFile(inc.packageName, inc.file) ? inc.packageName : null));
+    const installerPackages = extensionPackages.filter((name) => (
+      !needsIncludes(config.extensions, name) && !packagesIncludedByHand.includes(name)
+    ));
     lines.push(`${INSTALLER_PACKAGES_COMMENT}${installerPackages.join(', ') || 'none'}`);
   }
   for (const commentLine of getExportGuidanceCommentLines(config)) {
@@ -60,7 +65,7 @@ export function renderNeon(config: PhpStanConfig, presetName: string = 'Modern W
   ].filter((path) => !isIncludedByHand(config.extensions, path));
 
   for (const inc of extensionIncludes) {
-    const path = `${config.extensions.vendorPrefix ?? ''}${inc}`;
+    const path = `${config.extensions.vendorDir ?? config.extensions.composerVendorDir ?? 'vendor'}${inc.slice('vendor'.length)}`;
     if (!includes.includes(path)) {
       includes.push(path);
     }
@@ -432,13 +437,17 @@ function reindentParameterBlock(block: PreservedNeonBlock): string[] {
 // What NEON accepts as a string without quotes, optionally followed by PHPStan's "(?)" marker for optional paths.
 const PLAIN_NEON_STRING = /^(?:[^#"',:=[\]{}()\s`-]|[:-][^"',=[\]{}()\s])(?:[^,:=\]})(\s]|:(?![\s,\]})]|$)|[ \t]+[^#,:=\]})(\s])*(?: \(\?\))?$/;
 
+export function isPlainNeonString(value: string): boolean {
+  return PLAIN_NEON_STRING.test(value);
+}
+
 /**
  * Returns null when one of the items only works as written, e.g. a nested value or a string that needs its quotes.
  */
 function toPlainStrings(items: string[]): string[] | null {
   const values = items.filter((item) => item !== '').map(decodeNeonString);
 
-  return values.every((value) => value !== null && PLAIN_NEON_STRING.test(value)) ? values as string[] : null;
+  return values.every((value) => value !== null && isPlainNeonString(value)) ? values as string[] : null;
 }
 
 // What NEON reads as another type without quotes, and PHPStan's "(?)" marker for optional paths.
@@ -688,10 +697,32 @@ const REMOVED_PARAMETER_IDENTIFIERS: Record<string, string> = {
   checkMissingIterableValueType: 'missingType.iterableValue',
 };
 
-const BLEEDING_EDGE_INCLUDE = /(?:^phar:\/\/phpstan\.phar|(?:^|\/)vendor\/phpstan\/phpstan)\/conf\/bleedingEdge\.neon$/;
-const VENDOR_INCLUDE = /^((?:.*\/)?)vendor\/([^/]+\/[^/]+)\/(.+)$/;
+const BLEEDING_EDGE_INCLUDE = /(?:^%rootDir%|(?:^|\/)phpstan(?:\.phar|\/phpstan))\/conf\/bleedingEdge\.neon$/;
+const VENDOR_INCLUDE = /^((?:.*\/)?vendor)\/[^/]+\/[^/]+\/.+$/;
+const KNOWN_VENDOR_FILES = [
+  ...EXTENSIONS_LIBRARY.flatMap((entry) => entry.includes.map((file) => `vendor/${entry.composerPackage}/${file}`)),
+  ...COMMUNITY_RULE_PACKAGES.flatMap((entry) => [...entry.includes, ...(entry.optionalIncludes ?? []).map(({ path }) => path)]),
+];
 // The CI templates cache this directory, so only a plain path inside the project has a control.
 const PROJECT_DIRECTORY = /^(?!\.\.?(?:\/|$))[\w.-]+(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/;
+
+/**
+ * Splits the path of a package file. Composer can use another directory than vendor/, so a file that this app knows is
+ * recognised in every directory.
+ */
+export function parseVendorInclude(include: string): { vendorDir: string; packageName: string; file: string } | null {
+  const path = expandRootDir(include);
+  const knownFile = KNOWN_VENDOR_FILES.map((file) => file.slice('vendor'.length)).find((file) => path.endsWith(file));
+  const vendorDir = knownFile ? path.slice(0, -knownFile.length) : VENDOR_INCLUDE.exec(path)?.[1];
+
+  if (vendorDir === undefined) {
+    return null;
+  }
+
+  const [owner, name, ...file] = path.slice(vendorDir.length + 1).split('/');
+
+  return { vendorDir, packageName: `${owner}/${name}`, file: file.join('/') };
+}
 
 /**
  * True when phpstan/extension-installer would register the file itself, so listing it means the project does not use
@@ -858,57 +889,56 @@ export function parseNeon(neonString: string): Partial<PhpStanConfig> {
 
   // Post-process includes to find extensions
   const customIncArr: string[] = [];
-  const registeredByInstaller = listAccumulators.includes.map((inc) => {
-    const [, , packageName, file] = VENDOR_INCLUDE.exec(inc) ?? [];
-    return packageName ? isInstallerRegisteredFile(packageName, file) : false;
-  });
+  const vendorIncludes = listAccumulators.includes.map(parseVendorInclude);
+  const registeredByInstaller = vendorIncludes.map((inc) => (inc ? isInstallerRegisteredFile(inc.packageName, inc.file) : false));
   const installerComment = header.split('\n').find((line) => line.startsWith(INSTALLER_PACKAGES_COMMENT));
   // An unknown file counts as well, because the installer could load it a second time. If our own header comment says that
   // the installer is used, it ignores the packages that are included anyway: PHPStan rejects files included twice.
   const isManual = installerComment === undefined && registeredByInstaller.some((isRegistered) => isRegistered !== false);
   const installationStrategy = isManual ? 'manual_includes' : 'auto_installer';
-  const installerIgnoredPackages = isManual ? [] : listAccumulators.includes
+  const installerIgnoredPackages = isManual ? [] : vendorIncludes
     .filter((_, index) => registeredByInstaller[index])
-    .map((inc) => VENDOR_INCLUDE.exec(inc)?.[2] ?? '');
-  let vendorPrefix: string | undefined;
+    .map((inc) => inc?.packageName ?? '');
   // The form edits one baseline, the last one; earlier ones stay in the file as custom includes.
   const baselinePath = listAccumulators.includes
-    .filter((inc) => inc.toLowerCase().includes('baseline') && !VENDOR_INCLUDE.test(inc))
+    .filter((inc) => inc.toLowerCase().includes('baseline') && parseVendorInclude(inc) === null)
     .pop() ?? '';
   const importedFilesByExtensionId: Record<string, string[]> = {};
   const enabledRulePackageIds = new Set<string>();
   const optionalIncludesByPackageId: Record<string, string[]> = {};
 
-  for (const inc of listAccumulators.includes) {
-    if (BLEEDING_EDGE_INCLUDE.test(inc)) {
-      strictRules.bleedingEdge = true;
-      continue;
-    }
-
-    const [, prefix = '', packageName = '', file = ''] = VENDOR_INCLUDE.exec(inc) ?? [];
-    const extension = EXTENSIONS_LIBRARY.find((entry) => entry.composerPackage === packageName && entry.includes.includes(file));
-    const rulePackage = COMMUNITY_RULE_PACKAGES.find(
-      (entry) => entry.linkedExtensionId === undefined && entry.includes.includes(`vendor/${packageName}/${file}`)
-    );
+  const packageFiles = vendorIncludes.map((inc) => {
+    const path = `vendor/${inc?.packageName}/${inc?.file}`;
+    const extension = EXTENSIONS_LIBRARY.find((entry) => entry.composerPackage === inc?.packageName && entry.includes.includes(inc.file));
+    const rulePackage = COMMUNITY_RULE_PACKAGES.find((entry) => entry.linkedExtensionId === undefined && entry.includes.includes(path));
     // Such a file needs the main one of its package, which the export adds, so it must not be loaded from elsewhere.
     const optionalPackage = COMMUNITY_RULE_PACKAGES.find((entry) => (
-      entry.optionalIncludes?.some(({ path }) => path === `vendor/${packageName}/${file}`)
-      && (installationStrategy === 'auto_installer' || entry.includes.every((path) => listAccumulators.includes.includes(`${prefix}${path}`)))
+      entry.optionalIncludes?.some((optional) => optional.path === path)
+      && (installationStrategy === 'auto_installer' || entry.includes.every((mainPath) => (
+        vendorIncludes.some((other) => other?.vendorDir === inc?.vendorDir && `vendor/${other?.packageName}/${other?.file}` === mainPath)
+      )))
     ));
 
-    // Generated includes share one prefix; a file below another vendor directory stays a custom include.
-    if ((extension || rulePackage || optionalPackage) && (vendorPrefix ?? prefix) === prefix) {
-      vendorPrefix = prefix;
+    return inc && (extension || rulePackage || optionalPackage) ? { ...inc, path, extension, rulePackage, optionalPackage } : null;
+  });
+  // Generated includes share one vendor directory; a file below another one stays a custom include.
+  const vendorDirs = packageFiles.flatMap((packageFile) => (packageFile ? [packageFile.vendorDir] : []));
+  const vendorDir = vendorDirs.find((directory) => /(?:^|\/)vendor$/.test(directory)) ?? vendorDirs[0];
+
+  for (const [index, inc] of listAccumulators.includes.entries()) {
+    const packageFile = packageFiles[index];
+
+    if (BLEEDING_EDGE_INCLUDE.test(expandRootDir(inc))) {
+      strictRules.bleedingEdge = true;
+    } else if (packageFile && packageFile.vendorDir === vendorDir) {
+      const { extension, rulePackage, optionalPackage, file, path } = packageFile;
       if (extension) {
         importedFilesByExtensionId[extension.id] = [...(importedFilesByExtensionId[extension.id] ?? []), file];
       } else if (rulePackage) {
         enabledRulePackageIds.add(rulePackage.id);
       } else if (optionalPackage) {
         enabledRulePackageIds.add(optionalPackage.id);
-        optionalIncludesByPackageId[optionalPackage.id] = [
-          ...(optionalIncludesByPackageId[optionalPackage.id] ?? []),
-          `vendor/${packageName}/${file}`,
-        ];
+        optionalIncludesByPackageId[optionalPackage.id] = [...(optionalIncludesByPackageId[optionalPackage.id] ?? []), path];
       }
     } else if (inc !== baselinePath) {
       customIncArr.push(inc);
@@ -953,7 +983,7 @@ export function parseNeon(neonString: string): Partial<PhpStanConfig> {
     installationStrategy,
     isStrategyAssumed: installationStrategy === 'manual_includes' && !registeredByInstaller.includes(true),
     installerIgnoredPackages: Array.from(new Set(installerIgnoredPackages)),
-    vendorPrefix: vendorPrefix || undefined,
+    vendorDir,
     selectedExtensions: DEFAULT_SELECTED_EXTENSIONS.map((extension) => ({
       ...extension,
       enabled: isEnabled(extension.id),
@@ -1043,13 +1073,26 @@ export function setPhpVersion(config: PhpStanConfig, phpVersion: string): PhpSta
 }
 
 /**
+ * The imported file can overrule the include, e.g. to use it without the checks that depend on this toggle.
+ */
+function usesBleedingEdge(config: PhpStanConfig): boolean {
+  const toggle = config.importedRawBlocks?.parameterBlocks
+    .filter((block) => block.key === 'featureToggles')
+    .flatMap((block) => block.lines)
+    .map((line) => /(?:^|[\s{,])bleedingEdge\s*[:=]\s*(\w+)/.exec(stripNeonComments(line))?.[1])
+    .find((value) => value !== undefined);
+
+  return toggle === undefined ? config.strictRules.bleedingEdge : parseBooleanValue(`bleedingEdge: ${toggle}`) === true;
+}
+
+/**
  * The value that PHPStan uses if the exported file does not set the parameter.
  */
 export function getInheritedOptionValue(config: PhpStanConfig, option: ParameterOption): string {
   const usesStrictRules = resolveSelectedExtensions(config.extensions).some(({ id, enabled }) => id === 'strict-rules' && enabled)
     || isIncludedByHand(config.extensions, 'vendor/phpstan/phpstan-strict-rules/rules.neon');
   const isTurnedOn = option.turnedOnByStrictRules !== undefined
-    && (option.turnedOnByStrictRules === 'always' || config.strictRules.bleedingEdge)
+    && (option.turnedOnByStrictRules === 'always' || usesBleedingEdge(config))
     && usesStrictRules;
 
   return isTurnedOn ? 'true' : option.values[0];

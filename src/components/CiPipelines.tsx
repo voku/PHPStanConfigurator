@@ -39,7 +39,9 @@ export function getCiPhpVersion(config: PhpStanConfig): string {
 export function getCiTemplates(config: PhpStanConfig) {
   const phpVersion = getCiPhpVersion(config);
   const { tmpDir } = config;
-  const configNote = '# Commit phpstan.neon or phpstan.neon.dist to the project root: it sets the level and the paths.';
+  // The app does not know the PHP versions that composer.json allows, and Composer stops on a wrong one.
+  const configNote = '# Commit phpstan.neon or phpstan.neon.dist to the project root: it sets the level and the paths.'
+    + `${getLowestPhpVersion(config) ? '' : `\n# Change PHP ${phpVersion} below if your composer.json does not allow it.`}`;
 
   const restoreCacheStep = tmpDir ? `
       - name: Restore Result Cache

@@ -65,13 +65,19 @@ export function needsIncludes(extensions: Extensions, packageName: string): bool
 }
 
 /**
- * True if a custom include already loads the file (vendor/<package>/<file>) through a path that the import does not
- * recognise, e.g. %rootDir%/../phpstan-phpunit/extension.neon or a custom vendor-dir.
+ * %rootDir% is the directory of the phpstan/phpstan package, so %rootDir%/../ holds the other packages of phpstan.
+ */
+export function expandRootDir(path: string): string {
+  return path.replace(/^%rootDir%\/\.\.\/(?!\.\.\/)/, '%rootDir%/../../phpstan/');
+}
+
+/**
+ * True if a custom include already loads the file (vendor/<package>/<file>) from another directory than the generated
+ * includes use. PHPStan must not load an extension twice: it stops with "Multiple services of type ..." or reports the
+ * classes of the second stub files.
  */
 export function isIncludedByHand(extensions: Extensions, vendorPath: string): boolean {
-  return extensions.customIncludes.some((path) => (
-    path.replace('%rootDir%/../', '/phpstan/').endsWith(vendorPath.slice('vendor'.length))
-  ));
+  return extensions.customIncludes.some((path) => expandRootDir(path).endsWith(vendorPath.slice('vendor'.length)));
 }
 
 export function resolveSelectedCommunityPackages(extensions: Extensions): SelectedCommunityRulePackage[] {

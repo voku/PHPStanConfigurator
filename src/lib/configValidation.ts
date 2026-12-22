@@ -5,7 +5,7 @@
 
 import { PhpStanConfig } from '../types';
 import { getCommunityRuleIncludePaths } from './communityRuleAdvisor';
-import { getLockedParameterKeys } from './neon';
+import { getLockedParameterKeys, isPlainNeonString, parseVendorInclude } from './neon';
 import { needsIncludes, resolveSelectedExtensions } from './phpstanSelections';
 
 /**
@@ -65,6 +65,12 @@ export function getConfigAlerts(config: PhpStanConfig): string[] {
     alerts.push("Warning: Level 8+ analysis on PHP preceding 7.4 may introduce high annotations noise due to union type limits.");
   }
 
+  // Check a baseline path that would break the includes section or change on the next import
+  const baselinePath = config.baseline?.path.trim();
+  if (baselinePath && (!isPlainNeonString(baselinePath) || baselinePath.endsWith(' (?)'))) {
+    alerts.push(`The baseline path "${baselinePath}" does not work in a NEON file without quotes. Use a name without special characters, e.g. phpstan-baseline.neon.`);
+  }
+
   // Check imported blocks that the form cannot change
   if (lockedKeys.length > 0) {
     alerts.push(`Exported exactly as imported, so the matching controls have no effect: ${lockedKeys.join(', ')}.`);
@@ -72,7 +78,7 @@ export function getConfigAlerts(config: PhpStanConfig): string[] {
 
   // Check custom includes that the extension installer may register as well
   const vendorIncludes = config.extensions.customIncludes.filter(inc => {
-    const packageName = /(?:^|\/)vendor\/([^/]+\/[^/]+)/.exec(inc)?.[1];
+    const packageName = parseVendorInclude(inc)?.packageName;
     return packageName !== undefined && !needsIncludes(config.extensions, packageName);
   });
   if (vendorIncludes.length > 0) {

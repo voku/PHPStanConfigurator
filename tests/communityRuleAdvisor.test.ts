@@ -176,7 +176,7 @@ test('bundled call lists are included in both activation modes and only with the
 
   const manual: PhpStanConfig = {
     ...config,
-    extensions: { ...config.extensions, installationStrategy: 'manual_includes', vendorPrefix: '../' },
+    extensions: { ...config.extensions, installationStrategy: 'manual_includes', vendorDir: '../vendor' },
   };
 
   assert.deepEqual(includesOf(manual), ['    - ../vendor/spaze/phpstan-disallowed-calls/extension.neon', `    - ../${list}`]);
@@ -188,6 +188,15 @@ test('bundled call lists are included in both activation modes and only with the
 
     assert.equal(renderNeon(imported), renderNeon(current));
     assert.deepEqual(imported.extensions.customIncludes, []);
+  }
+});
+
+test('an import keeps every bundled call list', () => {
+  const [main, ...lists] = ['extension.neon', 'disallowed-dangerous-calls.neon', 'disallowed-loose-calls.neon']
+    .map((file) => `    - vendor/spaze/phpstan-disallowed-calls/${file}`);
+
+  for (const includes of [[main, ...lists], [lists[0]]]) {
+    assert.deepEqual(renderNeon(importNeon(`includes:\n${includes.join('\n')}\n`)).match(/^    - .*$/gm), includes);
   }
 });
 
@@ -460,7 +469,16 @@ test('dependency scan adds no second include of a package that the file includes
     const includes = [`${phpunit}/extension.neon`, `${voku}/rules.neon`];
     const scanned = applyDependencyScan(importNeon(`includes:\n${includes.map((path) => `    - ${path}\n`).join('')}`), scan);
 
-    assert.deepEqual(renderNeon(scanned).match(/^    - .*\.neon$/gm), includes.map((path) => `    - ${path}`));
+    assert.deepEqual(
+      renderNeon(scanned).match(/^    - .*\.neon$/gm)?.sort(),
+      includes.map((path) => `    - ${path.replace('%rootDir%/../phpstan-', '%rootDir%/../../phpstan/phpstan-')}`).sort()
+    );
+    assert.match(getComposerCommand(scanned), / voku\/phpstan-rules phpstan\/phpstan-phpunit$/);
+    // Only the file that the project uses is selected, like in an import of vendor/phpstan/phpstan-phpunit/extension.neon.
+    assert.deepEqual(
+      scanned.extensions.selectedExtensions?.find(({ id }) => id === 'phpunit'),
+      { id: 'phpunit', enabled: true, selectedIncludes: ['extension.neon'] }
+    );
   }
 
   // The import enables these packages because of their parameters.
@@ -482,10 +500,67 @@ test('dependency scan adds no second include of a package that the file includes
     }
   }
 
+  // PHPStan also stops if it loads a package from two vendor directories.
+  const withInstaller = analyzeComposerDependencies('{"require-dev": {"phpstan/extension-installer": "*", "phpstan/phpstan-phpunit": "*"}}')!;
+  for (const directory of ['../tools/vendor/phpstan', '%rootDir%/..']) {
+    const elsewhere = importNeon(`includes:\n    - vendor/phpstan/phpstan-strict-rules/rules.neon\n    - ${directory}/phpstan-phpunit/extension.neon\n`);
+    assert.doesNotMatch(renderNeon(applyDependencyScan(elsewhere, scan)), /- vendor\/phpstan\/phpstan-phpunit/);
+    const exported = renderNeon(applyDependencyScan(elsewhere, withInstaller));
+    assert.match(exported, /registered by phpstan\/extension-installer: phpstan\/phpstan-strict-rules\n/);
+    assert.equal(renderNeon(importNeon(exported)), exported.replace('%rootDir%/../phpstan-', '%rootDir%/../../phpstan/phpstan-'));
+  }
+
+  // The installer still registers a package if the file includes another file of it.
+  const slam = setCommunityRulePackageEnabled(createConfig(), 'slam-extensions', true);
+  slam.extensions.customIncludes = ['vendor/slam/phpstan-extensions/conf/not-now-rules.neon'];
+  assert.match(renderNeon(slam), /registered by phpstan\/extension-installer: slam\/phpstan-extensions\n/);
+
   // Another package with the same name, or another file of the package, is no include of it.
   const other = applyDependencyScan(importNeon('includes:\n    - lib/sidz/phpstan-rules/rules.neon\n    - lib/phpstan/phpstan-phpunit/custom.neon\n'), scan);
-  assert.match(renderNeon(other), /- vendor\/voku\/phpstan-rules\/rules\.neon/);
-  assert.match(renderNeon(other), /- vendor\/phpstan\/phpstan-phpunit\/extension\.neon/);
+  assert.match(renderNeon(other), /- lib\/voku\/phpstan-rules\/rules\.neon/);
+  assert.match(renderNeon(other), /- lib\/phpstan\/phpstan-phpunit\/extension\.neon/);
+});
+
+test('packages in another directory than vendor are recognised', () => {
+  for (const vendorDir of ['vendor', 'lib', '../lib', '.Build/vendor', '%currentWorkingDirectory%/lib', '%rootDir%/../..']) {
+    const include = `    - ${vendorDir}/phpstan/phpstan-strict-rules/rules.neon\n`;
+    const imported = importNeon(`includes:\n${include}`);
+
+    // PHPStan rejects files included twice, so this project does not use phpstan/extension-installer.
+    assert.equal(getComposerCommand(imported), 'composer require --dev phpstan/phpstan-strict-rules', vendorDir);
+    assert.deepEqual(imported.extensions.customIncludes, []);
+
+    const scanned = applyDependencyScan(imported, analyzeComposerDependencies('{"require-dev": {"phpstan/phpstan-mockery": "^2.0"}}')!);
+    assert.match(renderNeon(scanned), new RegExp(`includes:\n${include}    - ${vendorDir}/phpstan/phpstan-mockery/extension.neon\n`.replace(/[.%]/g, '\\$&')));
+    assert.equal(renderNeon(importNeon(renderNeon(scanned))), renderNeon(scanned));
+  }
+
+  // The usual directory wins, so its packages stay in the form.
+  const mixed = importNeon('includes:\n    - config/voku/phpstan-rules/rules.neon\n    - vendor/phpstan/phpstan-strict-rules/rules.neon\n');
+  assert.deepEqual(mixed.extensions.customIncludes, ['config/voku/phpstan-rules/rules.neon']);
+  assert.equal(mixed.extensions.vendorDir, 'vendor');
+
+  // Files that this app does not know belong to the project.
+  const own = importNeon('includes:\n    - lib/acme/phpstan/rules.neon\n    - lib/voku/phpstan-rules/own.neon\n');
+  assert.deepEqual(own.extensions.customIncludes, ['lib/acme/phpstan/rules.neon', 'lib/voku/phpstan-rules/own.neon']);
+});
+
+test('dependency scan uses the vendor directory of composer.json', () => {
+  const scan = (vendorDir: unknown) => analyzeComposerDependencies(JSON.stringify({
+    config: { 'vendor-dir': vendorDir, 'allow-plugins': { 'phpstan/extension-installer': false } },
+    'require-dev': { 'phpstan/extension-installer': '^1.4', 'phpstan/phpstan-mockery': '^2.0' },
+  }))!;
+  const includeFor = (config: PhpStanConfig, vendorDir: unknown) => (
+    / - (.*)\/phpstan\/phpstan-mockery\/extension\.neon$/m.exec(renderNeon(applyDependencyScan(config, scan(vendorDir))))?.[1]
+  );
+
+  for (const [vendorDir, expected] of [['lib', 'lib'], ['lib/vendor/', 'lib/vendor'], [undefined, 'vendor'], ['$HOME/x', 'vendor'], ['', 'vendor']]) {
+    assert.equal(includeFor(createConfig(), vendorDir), expected);
+  }
+  // Every scan replaces the directory of the last one.
+  assert.equal(includeFor(applyDependencyScan(createConfig(), scan('lib')), undefined), 'vendor');
+  // The imported file can be in another directory than composer.json.
+  assert.equal(includeFor(importNeon('includes:\n    - ../lib/phpstan/phpstan-phpunit/extension.neon\n'), 'lib'), '../lib');
 });
 
 test('baseline command passes the path as one argument', () => {

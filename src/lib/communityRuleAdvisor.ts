@@ -107,8 +107,10 @@ export function analyzeComposerDependencies(input: string): DependencyScanResult
   const packageNames = Array.from(new Set([...Object.keys(require), ...Object.keys(requireDev)])).sort();
   const extra = parsedRecord.extra as Record<string, { ignore?: unknown } | null> | null | undefined;
   const installerIgnoredPackages = extra?.['phpstan/extension-installer']?.ignore;
-  const allowPlugins = (parsedRecord.config as Record<string, unknown> | null | undefined)?.['allow-plugins'];
-  const isExtensionInstallerDeclined = isPluginDeclined(allowPlugins, 'phpstan/extension-installer');
+  const composerConfig = parsedRecord.config as Record<string, unknown> | null | undefined;
+  const isExtensionInstallerDeclined = isPluginDeclined(composerConfig?.['allow-plugins'], 'phpstan/extension-installer');
+  // Composer replaces "~" and variables such as $HOME, but PHPStan does not.
+  const vendorDir = /^([\w./-]*[\w.-])\/*$/.exec(String(composerConfig?.['vendor-dir'] ?? ''))?.[1];
 
   const frameworks = {
     laravel: packageNames.includes('laravel/framework'),
@@ -167,22 +169,28 @@ export function analyzeComposerDependencies(input: string): DependencyScanResult
     installerIgnoredPackages: Array.isArray(installerIgnoredPackages)
       ? installerIgnoredPackages.filter((name) => typeof name === 'string')
       : [],
+    vendorDir,
     frameworks,
   };
 }
 
-function getKnownFiles(extensionId: string): string[] {
-  return (EXTENSIONS_LIBRARY_BY_ID[extensionId]?.includes ?? []).map((file) => `${getExtensionIncludeBasePath(extensionId)}/${file}`);
-}
-
 export function applyDependencyScan(config: PhpStanConfig, dependencyScan: DependencyScanResult): PhpStanConfig {
-  const selectedExtensions = resolveSelectedExtensions(config.extensions).map((extension) => ({
-    ...extension,
-    enabled: extension.enabled || (
-      dependencyScan.detectedExtensionIds.includes(extension.id)
-      && !getKnownFiles(extension.id).some((path) => isIncludedByHand(config.extensions, path))
-    ),
-  }));
+  const selectedExtensions = resolveSelectedExtensions(config.extensions).map((extension) => {
+    if (extension.enabled || !dependencyScan.detectedExtensionIds.includes(extension.id)) {
+      return extension;
+    }
+
+    // The project may include only some of the files, so the scan must not add the others.
+    const filesIncludedByHand = EXTENSIONS_LIBRARY_BY_ID[extension.id].includes.filter((file) => (
+      isIncludedByHand(config.extensions, `${getExtensionIncludeBasePath(extension.id)}/${file}`)
+    ));
+
+    return {
+      ...extension,
+      enabled: true,
+      selectedIncludes: filesIncludedByHand.length > 0 ? filesIncludedByHand : extension.selectedIncludes,
+    };
+  });
   const isEnabled = (extensionId: string) => selectedExtensions.some(
     (extension) => extension.id === extensionId && extension.enabled
   );
@@ -204,6 +212,7 @@ export function applyDependencyScan(config: PhpStanConfig, dependencyScan: Depen
       installationStrategy,
       installerIgnoredPackages: dependencyScan.installerIgnoredPackages,
       isStrategyAssumed: false,
+      composerVendorDir: dependencyScan.vendorDir,
       selectedExtensions,
     },
   };

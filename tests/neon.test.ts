@@ -693,6 +693,28 @@ test('a parameter that phpstan-strict-rules turns on can be turned off', () => {
     assert.equal(getInheritedOptionValue(byHand, printf), 'true', directory);
   }
 
+  // The project's own value wins over the one of the included file.
+  const bleedingEdge = '    - phar://phpstan.phar/conf/bleedingEdge.neon\n';
+  for (const [include, toggles, expected] of [
+    [bleedingEdge, '', 'true'],
+    [bleedingEdge, '    featureToggles:\n        bleedingEdge: false\n', 'false'],
+    [bleedingEdge, '    featureToggles: {bleedingEdge: no}\n', 'false'],
+    [bleedingEdge, '    featureToggles:\n        # bleedingEdge: false\n        internalTag: false\n', 'true'],
+    ['', '    featureToggles:\n        bleedingEdge: true # soon the default\n', 'true'],
+    ['    - lib/phpstan/phpstan/conf/bleedingEdge.neon\n', '', 'true'],
+    ['    - %rootDir%/conf/bleedingEdge.neon\n', '', 'true'],
+    ['    - %rootDir%/../phpstan/conf/bleedingEdge.neon\n', '', 'true'],
+    ['    - phar://vendor/phpstan/phpstan/phpstan.phar/conf/bleedingEdge.neon\n', '', 'true'],
+    ['    - ../conf/bleedingEdge.neon\n', '', 'false'],
+    ['', '    featureToggles: {internalTag: true, bleedingEdge: yes}\n', 'true'],
+  ]) {
+    const imported = importNeon(`includes:\n${include}    - vendor/phpstan/phpstan-strict-rules/rules.neon\nparameters:\n    level: 5\n${toggles}`);
+    assert.equal(getInheritedOptionValue(imported, arrayKey), expected, include + toggles);
+    const other = expected === 'true' ? 'false' : 'true';
+    assert.match(renderNeon(setParameterOption(imported, arrayKey, other)), new RegExp(`reportNonIntStringArrayKey: ${other}`));
+    assert.equal(renderNeon(imported).match(/bleedingEdge\.neon/g)?.length, include === '' ? undefined : 1);
+  }
+
   const off = setParameterOption(withStrictRules(true), printf, 'false');
   assert.match(renderNeon(off), /^ {4}checkStrictPrintfPlaceholderTypes: false/m);
   assert.doesNotMatch(renderNeon(setParameterOption(off, printf, 'true')), /checkStrictPrintfPlaceholderTypes/);

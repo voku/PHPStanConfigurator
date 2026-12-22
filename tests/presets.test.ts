@@ -118,6 +118,11 @@ test('CI templates run the committed config and only use PHPStan commands that e
     assert.deepEqual(commands, ['analyse --no-progress'], name);
     assert.match(template, /^# Commit phpstan\.neon or phpstan\.neon\.dist/m, name);
   }
+  // Without a version in the config, the one of the job is only a guess.
+  for (const [name, template] of Object.entries(getCiTemplates({ ...DEFAULT_CONFIG, phpVersion: '' }))) {
+    assert.match(template, /^# Change PHP 8\.4 below if your composer\.json does not allow it\.$/m, name);
+    assert.doesNotMatch(getCiTemplates({ ...DEFAULT_CONFIG, phpVersion: '80400' })[name as 'github'], /Change PHP/, name);
+  }
 });
 
 test('CI templates use the analysed PHP version, limited to what PHPStan and its extensions run on', () => {

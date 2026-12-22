@@ -61,6 +61,7 @@ test('a custom vendor include is only a conflict if the extension installer is u
   }
   assert.deepEqual(alertsFor({ customIncludes, installationStrategy: 'manual_includes' }), []);
   assert.deepEqual(alertsFor({ customIncludes: ['phpstan-shared.neon'], installationStrategy: 'auto_installer' }), []);
+  assert.equal(alertsFor({ customIncludes: ['lib/phpstan/phpstan-phpunit/extension.neon'], installationStrategy: 'auto_installer' }).length, 1);
   assert.deepEqual(alertsFor({ customIncludes, installerIgnoredPackages: ['acme/phpstan-rules'] }), []);
 });
 
@@ -97,4 +98,15 @@ test('an assumed activation mode is questioned as soon as an extension depends o
     getConfigAlerts(applyDependencyScan(enablePackage(assumed, 'ergebnis-rules'), scan('phpstan/extension-installer'))).join('\n'),
     /assumed/
   );
+});
+
+test('a baseline path that the exported file cannot contain is reported', () => {
+  const alertsFor = (path: string) => getConfigAlerts({ ...DEFAULT_CONFIG, baseline: { path } });
+
+  for (const path of ['phpstan-baseline.neon', 'build/my baseline.neon', '%currentWorkingDirectory%/baseline.neon', 'a#b.neon', '']) {
+    assert.deepEqual(alertsFor(path), [], path);
+  }
+  for (const path of ['"a.neon', 'a #b.neon', 'baseline(1).neon', 'a, b.neon', '- a.neon', 'baseline.neon (?)']) {
+    assert.match(alertsFor(path).join('\n'), /baseline path/i, path);
+  }
 });
