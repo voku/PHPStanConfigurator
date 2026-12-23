@@ -6,7 +6,7 @@ on:
       phpstan_ref:
         description: PHPStan ref to sync from
         required: false
-        default: 2.2.x
+        default: 2.4.x
 
 permissions:
   contents: write
@@ -37,6 +37,7 @@ jobs:
       - name: Validate synced changes
         run: |
           npm run lint
+          npm test
           npm run build
 
       - name: Create pull request
@@ -48,8 +49,9 @@ jobs:
           body: |
             ## Summary
             - sync the generated PHPStan config reference snapshot from `${{ inputs.phpstan_ref }}`
-            - run the repository lint and build checks after regenerating the tracked data
+            - run the repository lint, test and build checks after regenerating the tracked data
 
             ## Validation
             - npm run lint
+            - npm test
             - npm run build

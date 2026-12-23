@@ -8,10 +8,11 @@ Interactive PHPStan configuration builder for production PHP projects. The app h
 ## Features
 
 - Preset-driven PHPStan setup for common application and library profiles
-- Interactive strictness controls for PHP version, paths, excludes, baselines, and rule toggles
+- Interactive strictness controls for PHP version (7.3 to 8.6, or left to `composer.json`), paths, excludes, baselines, and rule toggles
+- Options up to PHPStan 2.4, such as `projectType` and the `fixer` settings for `phpstan analyse --fix`, with the PHPStan version they need
 - Composer dependency scanning to suggest relevant PHPStan extensions
 - Neon import/export helpers for `phpstan.neon.dist`
-- Built-in CI snippet generator for GitHub Actions, GitLab CI, and Bitbucket Pipelines
+- Built-in CI snippet generator for GitHub Actions, GitLab CI, and Bitbucket Pipelines, with an optional result cache for the first two
 
 ## Local development
 
@@ -44,6 +45,7 @@ npm test
 npm run lint
 npm run build
 npm run build:pages
+npm run check:presets
 npm run sync:phpstan-config-reference
 npm run start
 ```
@@ -52,6 +54,7 @@ npm run start
 - `npm run lint` runs the TypeScript type check
 - `npm run build` creates the production client bundle and the Express server bundle in `dist/`
 - `npm run build:pages` creates the static Vite build used for GitHub Pages deployment
+- `npm run check:presets` installs PHPStan in temporary projects and runs it on every exported preset; it needs PHP, Composer and network access, so it is a separate CI job and not part of `npm test`
 - `npm run sync:phpstan-config-reference` refreshes the tracked PHPStan config reference snapshot from `phpstan/phpstan`
 - `npm run start` serves the production bundle from `dist/`
 
@@ -71,12 +74,13 @@ The workflow uses `npm ci`, runs `npm run build:pages`, uploads `dist/`, and pub
 
 This repository also includes a manually triggered workflow at `.github/workflows/sync-phpstan-config-reference.yml`.
 
-It fetches the current `website/src/config-reference.md` file from the selected PHPStan ref, regenerates `src/data/phpstanReference.generated.ts`, runs `npm run lint` and `npm run build`, and opens a PR when the synced data changes.
+It fetches the current `website/src/config-reference.md` file from the selected PHPStan ref (`2.4.x` by default), regenerates `src/data/phpstanReference.generated.ts`, runs `npm run lint`, `npm test` and `npm run build`, and opens a PR when the synced data changes.
 
 ## Key files
 
 - `src/App.tsx` – main UI and state orchestration
 - `src/data/rules.ts` – presets, defaults, and PHPStan level metadata
+- `src/data/parameterOptions.ts` – list of the PHPStan parameters that the form, the export and the import handle the same way
 - `src/lib/neon.ts` – Neon rendering and import parsing logic
 - `src/components/ExportModal.tsx` – export UX and Composer install command generation
 - `src/components/CiPipelines.tsx` – CI pipeline snippet generation
@@ -116,3 +120,5 @@ The current production validation commands are:
 npm run lint
 npm run build
 ```
+
+If you change presets, extensions or the NEON export, also run `npm run check:presets`.

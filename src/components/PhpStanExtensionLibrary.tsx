@@ -33,6 +33,7 @@ import {
 } from '../types';
 import { EXTENSIONS_LIBRARY, EXTENSIONS_LIBRARY_BY_ID, PhpStanExtension } from '../data/phpstanExtensionsLibrary';
 import { COMMUNITY_RULE_PACKAGES } from '../data/communityRulePackages';
+import { SIDZ_PRESETS, VOKU_DEFAULTS } from '../data/rules';
 import { 
   OFFICIAL_DOC_EXTENSION_PACKAGES, 
   getExtensionComposerPackage, 
@@ -41,8 +42,10 @@ import {
 import { 
   groupCommunityRulePackages, 
   setCommunityRulePackageEnabled, 
-  isCommunityRulePackageEnabled 
+  isCommunityRulePackageEnabled,
+  toggleOptionalRuleInclude
 } from '../lib/communityRuleAdvisor';
+import { formatPhpVersion, getLowestPhpVersion, toPhpMinorVersion } from '../lib/neon';
 import { resolveSelectedExtensions } from '../lib/phpstanSelections';
 
 interface PhpStanExtensionLibraryProps {
@@ -101,35 +104,22 @@ export function PhpStanExtensionLibrary({
 
   // Resolved extensions
   const selectedExtensions = resolveSelectedExtensions(config.extensions);
-  const installationStrategy: InstallationStrategy = config.extensions.installationStrategy || 'hybrid';
+  const installationStrategy: InstallationStrategy = config.extensions.installationStrategy || 'auto_installer';
 
   // Resolve or initialize Voku parameters
-  const vokuParams: VokuParameters = config.extensions.vokuParameters || {
-    checkForAssignments: false,
-    checkYodaConditions: false,
-    classesNotInIfConditions: ['AbstractValueObject']
-  };
+  const vokuParams: VokuParameters = config.extensions.vokuParameters || VOKU_DEFAULTS;
 
   // Resolve or initialize Sidz parameters
-  const sidzParams: SidzParameters = config.extensions.sidzParameters || {
-    ignoreMagicNumbers: [0, 1],
-    ignoreNumericStrings: false,
-    preset: 'balanced'
-  };
+  const sidzParams: SidzParameters = config.extensions.sidzParameters || SIDZ_PRESETS.strict;
 
-  // Target PHP Version helper
-  const getPhpTargetDouble = (verCode: string): number => {
-    const num = parseInt(verCode, 10);
-    if (isNaN(num)) {
-      const parsed = parseFloat(verCode);
-      return isNaN(parsed) ? 8.2 : parsed;
-    }
-    const major = Math.floor(num / 10000);
-    const minor = Math.floor((num % 10000) / 100);
-    return major + (minor / 10);
-  };
-
-  const phpVersionDouble = getPhpTargetDouble(config.phpVersion);
+  // Empty if composer.json decides which versions are analysed
+  const lowestPhpVersion = getLowestPhpVersion(config);
+  const renderPhpWarning = (minPhpVersion: number) => lowestPhpVersion && minPhpVersion > toPhpMinorVersion(lowestPhpVersion) && (
+    <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[10px] text-amber-800 flex items-center gap-1.5 font-medium">
+      <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+      <span>PHPStan itself has to run on PHP {minPhpVersion}+ with this package. Your analysed version is PHP {formatPhpVersion(lowestPhpVersion)}, so check the PHP version of your CI.</span>
+    </div>
+  );
 
   // Synchronise sub-settings to state
   const syncWithLegacyAndSet = (
@@ -200,38 +190,39 @@ export function PhpStanExtensionLibrary({
     onAddToast(`${!currentEnabled ? 'Enabled' : 'Disabled'} ${rulePackage?.displayName || packageId}`, !currentEnabled ? 'success' : 'info');
   };
 
+  // Files of a package that phpstan/extension-installer does not register, so the user has to choose them
+  const renderOptionalIncludes = (pkg: CommunityRulePackage) => pkg.optionalIncludes && (
+    <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 space-y-1.5 text-[10px]">
+      <span className="font-bold text-slate-800">Bundled lists to include</span>
+      {pkg.optionalIncludes.map(({ path, label }) => (
+        <label key={path} className="flex items-start gap-2 cursor-pointer select-none font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={config.extensions.communityPackages?.some(entry => entry.id === pkg.id && entry.optionalIncludes?.includes(path)) ?? false}
+            onChange={() => onChangeConfig(prev => toggleOptionalRuleInclude(prev, pkg.id, path))}
+            className="mt-0.5 rounded accent-indigo-600"
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+    </div>
+  );
+
   const handleStrategyChange = (newStrategy: InstallationStrategy) => {
     syncWithLegacyAndSet(selectedExtensions, newStrategy, vokuParams, sidzParams);
+    onChangeConfig(prev => ({ ...prev, extensions: { ...prev.extensions, isStrategyAssumed: false } }));
     onAddToast(`Extension activation mode changed to ${newStrategy.replace('_', ' ')}`, 'info');
   };
 
-  const handleApplySidzPreset = (presetType: 'strict' | 'balanced' | 'legacy' | 'ai_hardening') => {
-    let ignoreMagicNumbers: number[] = [0, 1];
-    let ignoreNumericStrings = true;
-
-    if (presetType === 'strict') {
-      ignoreMagicNumbers = [0, 1];
-      ignoreNumericStrings = true;
-    } else if (presetType === 'balanced') {
-      ignoreMagicNumbers = [0, 1, 100];
-      ignoreNumericStrings = true;
-    } else if (presetType === 'legacy') {
-      ignoreMagicNumbers = [0, 1, 100, 200, 404, 500];
-      ignoreNumericStrings = false;
-    } else if (presetType === 'ai_hardening') {
-      ignoreMagicNumbers = [0, 1];
-      ignoreNumericStrings = true;
-    }
-
-    const nextSidz: SidzParameters = {
-      ignoreMagicNumbers,
-      ignoreNumericStrings,
-      preset: presetType
-    };
-
-    syncWithLegacyAndSet(selectedExtensions, installationStrategy, vokuParams, nextSidz);
+  const handleApplySidzPreset = (presetType: keyof typeof SIDZ_PRESETS) => {
+    syncWithLegacyAndSet(selectedExtensions, installationStrategy, vokuParams, SIDZ_PRESETS[presetType]);
     onAddToast(`Applied preset Policy for Magic Number protection.`, 'success');
   };
+
+  const isSidzPresetActive = (presetType: keyof typeof SIDZ_PRESETS) => (
+    sidzParams.ignoreNumericStrings === SIDZ_PRESETS[presetType].ignoreNumericStrings
+    && sidzParams.ignoreMagicNumbers.join() === SIDZ_PRESETS[presetType].ignoreMagicNumbers.join()
+  );
 
   const isExcluded = (pattern: string) => {
     return (config.excludes || []).some(esc => esc.toLowerCase().includes(pattern.toLowerCase()));
@@ -433,7 +424,7 @@ export function PhpStanExtensionLibrary({
               Extension Activation Mode
             </span>
             <span className="text-[10px] font-mono font-medium px-2 py-0.5 bg-indigo-50 border border-indigo-100 text-indigo-700 rounded-md">
-              {installationStrategy === 'hybrid' ? 'Hybrid Mode (Adaptive)' : installationStrategy === 'auto_installer' ? 'Auto Installer' : 'Manual Includes'}
+              {installationStrategy === 'auto_installer' ? 'Auto Installer' : 'Manual Includes'}
             </span>
           </div>
           <div className="flex items-center gap-1 text-slate-400 text-xs font-mono">
@@ -445,10 +436,10 @@ export function PhpStanExtensionLibrary({
         {isActivationModeOpen && (
           <div className="p-4 bg-white border-t border-slate-200 space-y-3">
             <p className="text-[11px] text-slate-500 leading-normal">
-              PHPStan extensions can be loaded automatically via composer, or manually specified. The installer enables all functionality an extension offers. If you want partial activation, use manual mode.
+              PHPStan extensions can be loaded automatically via composer, or manually specified. The installer enables all functionality an extension offers. If you want partial activation, use manual mode. Do not mix both: PHPStan stops when a file is included twice.
             </p>
             
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* Strategy: Auto installer */}
               <div
                 onClick={() => handleStrategyChange('auto_installer')}
@@ -471,7 +462,7 @@ export function PhpStanExtensionLibrary({
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 leading-normal">
-                    Uses composer plugin to automatically register packages without neon layout changes.
+                    Uses the composer plugin to register packages. The neon file gets no includes for them.
                   </p>
                 </div>
               </div>
@@ -502,37 +493,10 @@ export function PhpStanExtensionLibrary({
                   </p>
                 </div>
               </div>
-
-              {/* Strategy: Hybrid mode */}
-              <div
-                onClick={() => handleStrategyChange('hybrid')}
-                className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-between cursor-pointer select-none ${
-                  installationStrategy === 'hybrid'
-                    ? 'bg-indigo-50/60 border-indigo-500 ring-1 ring-indigo-500 text-indigo-950'
-                    : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100 hover:border-slate-300 text-slate-700'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <input
-                      type="radio"
-                      readOnly
-                      checked={installationStrategy === 'hybrid'}
-                      className="accent-indigo-600"
-                    />
-                    <span className="font-bold text-[11px] font-mono tracking-wider">
-                      Hybrid Mode (Adaptive)
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 leading-normal">
-                    Declares direct includes to prevent load order complications during hybrid upgrades.
-                  </p>
-                </div>
-              </div>
             </div>
 
             {/* CI Scripts events warning block */}
-            {(installationStrategy === 'auto_installer' || installationStrategy === 'hybrid') && (
+            {installationStrategy === 'auto_installer' && (
               <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-900 text-[10.5px] font-sans flex items-start gap-2.5">
                 <span className="text-amber-600 text-xs mt-0.5 font-bold shrink-0">⚠️</span>
                 <p className="text-[10px] text-slate-700 leading-normal">
@@ -727,7 +691,6 @@ export function PhpStanExtensionLibrary({
             {filteredExtensions.map((ext) => {
               const tracker = selectedExtensions.find(e => e.id === ext.id) || { id: ext.id, enabled: false, selectedIncludes: [] };
               const isEnabled = tracker.enabled;
-              const isPhpIncompatible = ext.minPhpVersion > phpVersionDouble;
               const isExpanded = expandedCards[ext.id] || false;
               
               // Find matching community package if linked
@@ -796,12 +759,7 @@ export function PhpStanExtensionLibrary({
                     </p>
 
                     {/* PHP Incompatibility Warning */}
-                    {isPhpIncompatible && (
-                      <div className="p-2 bg-amber-50 border border-amber-200 rounded text-[10px] text-amber-800 flex items-center gap-1.5 font-medium">
-                        <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>Requires PHP {ext.minPhpVersion}+ (Current: PHP {phpVersionDouble})</span>
-                      </div>
-                    )}
+                    {renderPhpWarning(ext.minPhpVersion)}
 
                     {/* Expandable Configuration & Rule Details Button */}
                     <div className="pt-1">
@@ -853,8 +811,55 @@ export function PhpStanExtensionLibrary({
                                 }}
                                 className="rounded accent-indigo-600"
                               />
-                              <span className="font-medium text-slate-700">Enforce Yoda condition style</span>
+                              <span className="font-medium text-slate-700">Flag Yoda conditions, e.g. 0 === $count</span>
                             </label>
+
+                            <label className="flex items-center gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={vokuParams.reportDuplicateNativeComparisons}
+                                onChange={(e) => {
+                                  syncWithLegacyAndSet(selectedExtensions, installationStrategy, {
+                                    ...vokuParams,
+                                    reportDuplicateNativeComparisons: e.target.checked
+                                  }, sidzParams);
+                                }}
+                                className="rounded accent-indigo-600"
+                              />
+                              <span className="font-medium text-slate-700">Also report comparisons that PHPStan itself reports as always true or false</span>
+                            </label>
+
+                            {([
+                              ['classesNotInIfConditions', 'Classes that must not be used in conditions directly'],
+                              ['classesForCheckStringToIntCast', 'Classes whose code must not cast strings to int'],
+                            ] as const).map(([key, label]) => (
+                              <label key={key} className="block space-y-1 font-medium text-slate-700">
+                                <span>{label} (one per line)</span>
+                                <textarea
+                                  id={`voku-${key}`}
+                                  rows={2}
+                                  value={vokuParams[key].join('\n')}
+                                  onChange={(e) => {
+                                    syncWithLegacyAndSet(selectedExtensions, installationStrategy, {
+                                      ...vokuParams,
+                                      [key]: e.target.value ? e.target.value.split('\n') : []
+                                    }, sidzParams);
+                                  }}
+                                  placeholder="App\ValueObject\AbstractValueObject"
+                                  className="w-full bg-white border border-slate-300 rounded-lg p-2 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                />
+                              </label>
+                            ))}
+
+                            <a
+                              href="https://github.com/voku/phpstan-rules#configuration"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-indigo-600 hover:underline"
+                            >
+                              <span>Docs</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
                           </div>
                         )}
 
@@ -873,7 +878,7 @@ export function PhpStanExtensionLibrary({
                                     type="button"
                                     onClick={() => handleApplySidzPreset(p)}
                                     className={`px-1.5 py-0.5 rounded text-[8px] font-mono uppercase font-bold cursor-pointer ${
-                                      sidzParams.preset === p ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700'
+                                      isSidzPresetActive(p) ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700'
                                     }`}
                                   >
                                     {p}
@@ -913,7 +918,7 @@ export function PhpStanExtensionLibrary({
                                   Highlighted Rules:
                                 </span>
                                 {matchingCommunity.highlightedRules.slice(0, 2).map((rule) => (
-                                  <div key={rule.ruleClass} className="p-2 bg-white border border-slate-200 rounded text-[10px]">
+                                  <div key={rule.title} className="p-2 bg-white border border-slate-200 rounded text-[10px]">
                                     <p className="font-semibold text-slate-800">{rule.title}</p>
                                     <p className="text-slate-500 text-[9px] mt-0.5">{rule.problem}</p>
                                   </div>
@@ -934,7 +939,7 @@ export function PhpStanExtensionLibrary({
               );
             })}
 
-            {/* Standalone Community Packages (e.g. shipmonk, ergebnis, spaze, symplify, unused-public, type-coverage) */}
+            {/* Standalone Community Packages (e.g. shipmonk, ergebnis, spaze, symplify, type-coverage) */}
             {filteredStandaloneCommunity.map((pkg) => {
               const isEnabled = isCommunityRulePackageEnabled(config, pkg);
               const isExpanded = expandedCards[pkg.id] || false;
@@ -960,7 +965,7 @@ export function PhpStanExtensionLibrary({
                             Community Rule Pack
                           </span>
                           <span className="text-[9px] font-mono px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded border border-slate-200">
-                            {pkg.ruleCount} rules
+                            PHP {pkg.minPhpVersion}+
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 mt-0.5">
@@ -998,6 +1003,9 @@ export function PhpStanExtensionLibrary({
                       {pkg.recommendedFor.join(', ')}
                     </p>
 
+                    {renderPhpWarning(pkg.minPhpVersion)}
+                    {isEnabled && renderOptionalIncludes(pkg)}
+
                     {/* Expandable details button */}
                     <div className="pt-1">
                       <button
@@ -1024,7 +1032,7 @@ export function PhpStanExtensionLibrary({
                         {pkg.highlightedRules.length > 0 && (
                           <div className="space-y-1.5">
                             {pkg.highlightedRules.slice(0, 2).map((rule) => (
-                              <div key={rule.ruleClass} className="p-2 bg-slate-50 border border-slate-200 rounded text-[10px]">
+                              <div key={rule.title} className="p-2 bg-slate-50 border border-slate-200 rounded text-[10px]">
                                 <div className="flex items-center gap-1 text-slate-800 font-semibold">
                                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                   <span>{rule.title}</span>
@@ -1088,7 +1096,7 @@ export function PhpStanExtensionLibrary({
                               </span>
                             )}
                           </div>
-                          <p className="text-[10px] text-slate-500 font-mono">{rulePackage.packageName} · {rulePackage.ruleCount} rules</p>
+                          <p className="text-[10px] text-slate-500 font-mono">{rulePackage.packageName} · PHP {rulePackage.minPhpVersion}+</p>
                         </div>
 
                         <button
@@ -1106,6 +1114,9 @@ export function PhpStanExtensionLibrary({
                           />
                         </button>
                       </div>
+
+                      {renderPhpWarning(rulePackage.minPhpVersion)}
+                      {enabled && renderOptionalIncludes(rulePackage)}
 
                       <div className="grid grid-cols-1 gap-1.5 text-[10px]">
                         <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
@@ -1127,7 +1138,7 @@ export function PhpStanExtensionLibrary({
                           <p className="text-[9px] font-semibold text-slate-600 uppercase font-mono">Highlighted Rules</p>
                           <div className="space-y-1">
                             {rulePackage.highlightedRules.slice(0, 2).map((rule) => (
-                              <div key={rule.ruleClass} className="rounded border border-slate-200 p-2 bg-white text-[10px]">
+                              <div key={rule.title} className="rounded border border-slate-200 p-2 bg-white text-[10px]">
                                 <div className="flex items-center gap-1">
                                   <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
                                   <p className="font-semibold text-slate-800">{rule.title}</p>

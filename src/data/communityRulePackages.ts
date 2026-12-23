@@ -35,32 +35,28 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'ergebnis/phpstan-rules',
     displayName: 'Ergebnis Rules',
     category: 'strictness',
-    ruleCount: 31,
+    minPhpVersion: 7.4,
     recommendedFor: ['libraries', 'modern codebases', 'strict teams'],
     avoidWhen: ['legacy projects with broad dynamic patterns', 'teams that are still adopting basic PHPStan levels'],
     composerRequireDev: 'composer require --dev ergebnis/phpstan-rules',
-    includes: [],
+    includes: ['vendor/ergebnis/phpstan-rules/rules.neon'],
     configurationHints: [
-      'Manual include/configuration required because this advisor does not ship a verified include path for the package yet.',
       'Start with a narrow subset if phpstan/phpstan-strict-rules is already installed to avoid duplicate strictness noise.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'Ergebnis\\PHPStan\\Rules\\DeclareStrictTypesRule',
         title: 'Enforce strict types',
         problem: 'Files quietly rely on weak typing defaults.',
         value: 'Makes library boundaries and review expectations explicit.',
         risk: 'Can surface a lot of fixes in mixed legacy code.'
       },
       {
-        ruleClass: 'Ergebnis\\PHPStan\\Rules\\Classes\\FinalRule',
         title: 'Prefer final classes',
         problem: 'Accidental inheritance grows unsupported extension points.',
         value: 'Keeps APIs intentional and easier to maintain.',
         risk: 'Needs careful exceptions for framework extension hooks.'
       },
       {
-        ruleClass: 'Ergebnis\\PHPStan\\Rules\\PhpUnit\\NoErrorSuppressionRule',
         title: 'No silent suppression',
         problem: 'Error suppression hides real production mistakes.',
         value: 'Makes failures reviewable instead of magical.',
@@ -74,32 +70,28 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'shipmonk/phpstan-rules',
     displayName: 'ShipMonk Rules',
     category: 'type-safety',
-    ruleCount: 37,
+    minPhpVersion: 8.1,
     recommendedFor: ['serious production apps', 'advanced PHPStan users', 'high-level codebases'],
     avoidWhen: ['very old projects without solid types', 'teams that are still below PHPStan level 8'],
     composerRequireDev: 'composer require --dev shipmonk/phpstan-rules',
-    includes: [],
+    includes: ['vendor/shipmonk/phpstan-rules/rules.neon'],
     configurationHints: [
-      'Manual include/configuration required because this advisor does not ship a verified include path for the package yet.',
       'Treat it as a follow-up after core strictness and framework extensions are under control.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'ShipMonk\\PHPStan\\Rule\\ForbidNullSafeMethodCallOnNonNullableRule',
-        title: 'Catch nullable misuse',
-        problem: 'Code performs nullable operations where types should already be definite.',
-        value: 'Removes defensive noise and exposes real type gaps.',
+        title: 'No null in binary operations',
+        problem: 'Operators such as + or . silently turn null into 0 or an empty string.',
+        value: 'Makes the missing-value case explicit.',
         risk: 'Older codebases can produce a large first wave of findings.'
       },
       {
-        ruleClass: 'ShipMonk\\PHPStan\\Rule\\UnsafeArrayKeyRule',
         title: 'Unsafe array key checks',
-        problem: 'Array lookups use keys with shaky guarantees.',
-        value: 'Stops undefined-key bugs before runtime.',
-        risk: 'Requires stronger array-shape modelling.'
+        problem: 'PHP casts null, bool and float keys, so entries can overwrite each other.',
+        value: 'Only int and string keys are left.',
+        risk: 'Reports mixed keys too, unless reportMixed is turned off.'
       },
       {
-        ruleClass: 'ShipMonk\\PHPStan\\Rule\\EnumMatchDefaultRule',
         title: 'Enum match default control',
         problem: 'Default branches hide newly added enum cases.',
         value: 'Makes enum exhaustiveness explicit.',
@@ -113,36 +105,40 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'spaze/phpstan-disallowed-calls',
     displayName: 'Spaze Disallowed Calls',
     category: 'security',
-    ruleCount: 38,
+    minPhpVersion: 7.4,
     recommendedFor: ['security-sensitive projects', 'policy enforcement', 'teams with forbidden API lists'],
     avoidWhen: ['projects without clear call policies', 'teams expecting useful results without custom configuration'],
     composerRequireDev: 'composer require --dev spaze/phpstan-disallowed-calls',
-    includes: [],
+    includes: ['vendor/spaze/phpstan-disallowed-calls/extension.neon'],
+    optionalIncludes: [
+      { path: 'vendor/spaze/phpstan-disallowed-calls/disallowed-dangerous-calls.neon', label: 'Dangerous calls, e.g. eval() or extract()' },
+      { path: 'vendor/spaze/phpstan-disallowed-calls/disallowed-execution-calls.neon', label: 'Program execution, e.g. exec() or backticks' },
+      { path: 'vendor/spaze/phpstan-disallowed-calls/disallowed-insecure-calls.neon', label: 'Insecure calls, e.g. md5() or sha1()' },
+      { path: 'vendor/spaze/phpstan-disallowed-calls/disallowed-loose-calls.neon', label: 'Loose calls, e.g. in_array() without the strict flag' },
+      { path: 'vendor/spaze/phpstan-disallowed-calls/disallowed-non-timing-safe-calls.neon', label: 'Encoding that is not timing-safe, e.g. bin2hex()' },
+    ],
     configurationHints: [
-      'Manual configuration required: define disallowed functions, methods, superglobals, or dynamic calls in your project parameters.',
+      'Reports nothing on its own: choose at least one bundled call list, or define your own disallowed calls, e.g. below disallowedFunctionCalls.',
       'Prefer starting with a small ban list so the signal stays actionable.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'Spaze\\PHPStan\\Rules\\Disallowed\\DisallowedFunctionRule',
         title: 'Disallow risky functions',
         problem: 'Teams accidentally keep using unsafe or deprecated helpers.',
         value: 'Lets security and platform rules live in static analysis.',
         risk: 'Needs explicit allow/deny lists to avoid becoming vague theater.'
       },
       {
-        ruleClass: 'Spaze\\PHPStan\\Rules\\Disallowed\\DisallowedSuperglobalRule',
         title: 'Block superglobals',
         problem: 'Direct superglobal access bypasses validation and abstractions.',
         value: 'Pushes code toward safer request/input boundaries.',
         risk: 'Legacy code can light up quickly.'
       },
       {
-        ruleClass: 'Spaze\\PHPStan\\Rules\\Disallowed\\DisallowedDynamicCallRule',
-        title: 'Disallow dynamic calls',
-        problem: 'Dynamic invocation hides what code is really executed.',
-        value: 'Improves auditability and security review.',
-        risk: 'Framework-heavy code may need tailored exceptions.'
+        title: 'Disallow method calls',
+        problem: 'Code bypasses the wrapper a team agreed on, e.g. for logging.',
+        value: 'Enforces the wrapper without a manual review.',
+        risk: 'Needs a list of your own classes and methods.'
       }
     ],
     defaultRecommendation: 'advanced'
@@ -152,7 +148,7 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: linkedPackageName('voku-rules'),
     displayName: 'voku Rules',
     category: 'type-safety',
-    ruleCount: 13,
+    minPhpVersion: requireLinkedExtension('voku-rules').minPhpVersion,
     recommendedFor: ['legacy modernization', 'condition-heavy code', 'null-safety cleanups'],
     avoidWhen: ['projects already overwhelmed by strict-rules findings', 'teams that only want core-level checks'],
     composerRequireDev: `composer require --dev ${linkedPackageName('voku-rules')}`,
@@ -162,21 +158,18 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     ],
     highlightedRules: [
       {
-        ruleClass: 'Voku\\PHPStan\\Rules\\Conditions\\WrongVariableNameInElseIfConditionRule',
-        title: 'Validate conditions',
-        problem: 'Condition branches compare the wrong values or variables.',
+        title: 'Suspicious conditions',
+        problem: 'Conditions compare values that never match, e.g. 0 with an empty string since PHP 8.',
         value: 'Catches subtle review-resistant branching bugs.',
         risk: 'Can overlap with higher-level PHPStan and strict rule packs.'
       },
       {
-        ruleClass: 'Voku\\PHPStan\\Rules\\Operators\\BinaryOperatorRule',
         title: 'Binary operator checks',
-        problem: 'Comparisons and operators mix types unsafely.',
+        problem: 'Operators such as + or . combine incompatible types.',
         value: 'Finds suspicious conditions and type-confused operations.',
         risk: 'May surface many legacy edge cases.'
       },
       {
-        ruleClass: 'Voku\\PHPStan\\Rules\\Cast\\WrongCastRule',
         title: 'Wrong cast detection',
         problem: 'Casting hides invalid assumptions instead of fixing types.',
         value: 'Exposes incorrect coercions before runtime.',
@@ -191,32 +184,29 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'staabm/phpstan-dba',
     displayName: 'PHPStan DBA',
     category: 'database',
-    ruleCount: 7,
+    minPhpVersion: 7.4,
     recommendedFor: ['DB-heavy applications', 'projects with raw SQL strings', 'PDO-heavy services'],
     avoidWhen: ['projects without database schema access', 'codebases with almost no SQL string analysis value'],
     composerRequireDev: 'composer require --dev staabm/phpstan-dba',
-    includes: [],
+    includes: ['vendor/staabm/phpstan-dba/config/dba.neon'],
     configurationHints: [
-      'Manual configuration required: connect schema metadata or query analysis context before expecting useful SQL diagnostics.',
+      'Manual configuration required: create phpstan-dba-bootstrap.php as described in the package README and add it to bootstrapFiles.',
       'Use it where SQL strings are an important production risk, not just because it exists.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'Staabm\\PHPStanDba\\Rules\\SyntaxErrorInPreparedStatementRule',
         title: 'SQL syntax validation',
         problem: 'Broken SQL strings only fail at runtime.',
         value: 'Catches syntax issues during CI.',
         risk: 'Needs a database-aware setup to reach full value.'
       },
       {
-        ruleClass: 'Staabm\\PHPStanDba\\Rules\\PdoStatementExecuteRule',
         title: 'PDO statement checks',
         problem: 'Prepared statements use invalid shapes or parameters.',
         value: 'Improves confidence in low-level DB calls.',
         risk: 'Extra setup cost for projects with thin DB usage.'
       },
       {
-        ruleClass: 'Staabm\\PHPStanDba\\Rules\\ExplainQueryPlanRule',
         title: 'Query plan analyzer',
         problem: 'Expensive or invalid SQL hides in strings.',
         value: 'Surfaces risky queries earlier in review.',
@@ -230,7 +220,7 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: linkedPackageName('larastan'),
     displayName: 'Larastan',
     category: 'framework',
-    ruleCount: 18,
+    minPhpVersion: requireLinkedExtension('larastan').minPhpVersion,
     recommendedFor: ['Laravel projects', 'Eloquent-heavy apps', 'teams using Artisan/config magic'],
     avoidWhen: ['non-Laravel codebases', 'framework-agnostic libraries'],
     composerRequireDev: `composer require --dev ${linkedPackageName('larastan')}`,
@@ -240,23 +230,20 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     ],
     highlightedRules: [
       {
-        ruleClass: 'Larastan\\Larastan\\Rules\\ModelRule',
         title: 'Model and relation checks',
         problem: 'Eloquent relationships and model properties stay too magical.',
         value: 'Gives Laravel projects practical static types.',
         risk: 'Not useful outside Laravel.'
       },
       {
-        ruleClass: 'Larastan\\Larastan\\Rules\\ConfigRule',
-        title: 'Config usage checks',
-        problem: 'Config keys and return assumptions drift silently.',
-        value: 'Tightens app configuration lookups.',
+        title: 'No env() outside of config',
+        problem: 'env() returns null outside of the config files once the config is cached.',
+        value: 'Finds the call before the deployment does.',
         risk: 'Needs a real Laravel app context.'
       },
       {
-        ruleClass: 'Larastan\\Larastan\\Rules\\CommandRule',
-        title: 'Command and translation checks',
-        problem: 'Console and translation usage can hide invalid assumptions.',
+        title: 'Console command checks',
+        problem: 'Commands read arguments or options that their signature does not define.',
         value: 'Improves framework-specific confidence where core PHPStan cannot.',
         risk: 'Framework-specific signal only.'
       }
@@ -269,32 +256,29 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'symplify/phpstan-rules',
     displayName: 'Symplify Rules',
     category: 'framework',
-    ruleCount: 92,
+    minPhpVersion: 7.4,
     recommendedFor: ['Symfony projects', 'Doctrine codebases', 'Rector-heavy maintenance'],
     avoidWhen: ['generic apps without Symfony/Doctrine context', 'teams that dislike opinionated framework rules'],
     composerRequireDev: 'composer require --dev symplify/phpstan-rules',
     includes: [],
     configurationHints: [
-      'Manual include/configuration required because this advisor does not ship a verified include path for the package yet.',
+      'The installer registers all rule sets. For manual includes, add the sets you need from vendor/symplify/phpstan-rules/config/ as custom includes, together with services/services.neon and phpstan-extensions.neon.',
       'Best used when Symfony, Doctrine, Rector, or PHPUnit conventions matter in the same repository.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'Symplify\\PHPStanRules\\Rules\\NoDebugFunctionRule',
         title: 'No debug leftovers',
         problem: 'dump(), var_dump(), and debugging leftovers slip into merges.',
         value: 'Keeps framework code cleaner before review.',
         risk: 'Opinionated for teams that intentionally allow local debug helpers.'
       },
       {
-        ruleClass: 'Symplify\\PHPStanRules\\Rules\\Doctrine\\NoEntityManagerGetRepositoryRule',
         title: 'Doctrine repository discipline',
         problem: 'Direct service-locator repository access weakens architecture.',
         value: 'Pushes code toward more explicit boundaries.',
         risk: 'Framework rules can feel prescriptive.'
       },
       {
-        ruleClass: 'Symplify\\PHPStanRules\\Rules\\PHPUnit\\NoMockOnlyTestRule',
         title: 'PHPUnit mock rules',
         problem: 'Tests drift into weak, mock-only assertions.',
         value: 'Helps test suites stay meaningful.',
@@ -308,36 +292,33 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'slam/phpstan-extensions',
     displayName: 'Slam Extensions',
     category: 'architecture',
-    ruleCount: 14,
-    recommendedFor: ['projects that want deterministic time handling', 'teams banning globals/static anti-patterns'],
-    avoidWhen: ['codebases not ready to introduce abstractions for time or process access'],
+    minPhpVersion: 8.5,
+    recommendedFor: ['teams with fixed suffixes such as FooInterface, FooTrait and FooException', 'unused variable cleanups'],
+    avoidWhen: ['codebases with other class naming conventions', 'CI jobs on PHP 8.4 or older'],
     composerRequireDev: 'composer require --dev slam/phpstan-extensions',
-    includes: [],
+    includes: ['vendor/slam/phpstan-extensions/conf/slam-rules.neon'],
     configurationHints: [
-      'Manual include/configuration required because this advisor does not ship a verified include path for the package yet.',
-      'Expect follow-up refactors toward clock, filesystem, and process abstractions.'
+      'Needs PHP 8.5+ to run.',
+      'Rules against direct time calls are in vendor/slam/phpstan-extensions/conf/not-now-rules.neon, which has to be added as a custom include.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'Slam\\PHPStan\\NoDateTimeNowRule',
-        title: 'No direct current time calls',
-        problem: 'Code depends on global time directly.',
-        value: 'Makes tests and deterministic services easier.',
-        risk: 'Usually requires a clock abstraction rollout.'
+        title: 'Unused variables',
+        problem: 'Functions assign variables that nothing reads.',
+        value: 'Shows leftovers of earlier refactorings.',
+        risk: 'Needs a cleanup pass in old code.'
       },
       {
-        ruleClass: 'Slam\\PHPStan\\NoGlobalsRule',
-        title: 'No globals in context',
-        problem: 'Global state hides dependencies and side effects.',
-        value: 'Improves architecture review and testability.',
-        risk: 'Legacy apps can light up quickly.'
+        title: 'Class naming',
+        problem: 'Interfaces, traits, abstract classes and exceptions follow no common naming.',
+        value: 'Requires the names FooInterface, FooTrait, AbstractFoo and FooException.',
+        risk: 'Renaming public classes breaks their users.'
       },
       {
-        ruleClass: 'Slam\\PHPStan\\UnsafeShellExecRule',
-        title: 'Unsafe process/filesystem usage',
-        problem: 'Direct shell or filesystem calls bypass safer wrappers.',
-        value: 'Useful for security and deterministic automation.',
-        risk: 'May require substantial wrapper adoption.'
+        title: 'Class names instead of strings',
+        problem: 'Strings that name a class are missed by refactoring tools.',
+        value: 'Requires the ::class notation.',
+        risk: 'Strings that match a class name by chance are reported too.'
       }
     ],
     defaultRecommendation: 'advanced'
@@ -347,32 +328,29 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     packageName: 'tomasvotruba/type-coverage',
     displayName: 'Type Coverage',
     category: 'migration',
-    ruleCount: 5,
+    minPhpVersion: 7.4,
     recommendedFor: ['teams increasing typing gradually', 'CI ratchets', 'measurable migration work'],
     avoidWhen: ['teams looking for correctness without any threshold ownership'],
     composerRequireDev: 'composer require --dev tomasvotruba/type-coverage',
-    includes: [],
+    includes: ['vendor/tomasvotruba/type-coverage/config/extension.neon'],
     configurationHints: [
-      'Manual configuration required: define thresholds that match your rollout plan.',
+      'Requires 99 percent by default. Set thresholds that match your rollout plan below type_coverage, e.g. return: 50.',
       'Use it as a ratchet, not a replacement for real correctness checks.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'TypeCoverage\\Rules\\ParameterTypeCoverageRule',
         title: 'Parameter coverage thresholds',
         problem: 'Typing work has no measurable target.',
         value: 'Lets teams ratchet toward fuller signatures.',
         risk: 'A bad threshold quickly becomes metric theater.'
       },
       {
-        ruleClass: 'TypeCoverage\\Rules\\ReturnTypeCoverageRule',
         title: 'Return coverage thresholds',
         problem: 'Return types remain untracked during migration.',
         value: 'Makes refactoring progress visible in CI.',
         risk: 'Thresholds need ownership and iteration.'
       },
       {
-        ruleClass: 'TypeCoverage\\Rules\\PropertyTypeCoverageRule',
         title: 'Property coverage thresholds',
         problem: 'Typed properties lag behind without pressure.',
         value: 'Encourages incremental modernization.',
@@ -382,81 +360,39 @@ export const COMMUNITY_RULE_PACKAGES: CommunityRulePackage[] = [
     defaultRecommendation: 'suggested'
   },
   {
-    id: 'unused-public',
-    packageName: 'tomasvotruba/unused-public',
-    displayName: 'Unused Public',
+    id: 'dead-code-detector',
+    packageName: 'shipmonk/dead-code-detector',
+    displayName: 'ShipMonk Dead Code Detector',
     category: 'architecture',
-    ruleCount: 5,
-    recommendedFor: ['libraries', 'applications with bloated public APIs', 'refactoring passes'],
-    avoidWhen: ['public libraries without reliable usage context', 'packages where public surface is intentionally broad'],
-    composerRequireDev: 'composer require --dev tomasvotruba/unused-public',
-    includes: [],
+    minPhpVersion: 8.1,
+    recommendedFor: ['applications', 'CI gates', 'refactoring passes'],
+    avoidWhen: ['libraries, unless the public API is marked with @api', 'configs that do not analyse the whole codebase, including tests'],
+    composerRequireDev: 'composer require --dev shipmonk/dead-code-detector',
+    includes: ['vendor/shipmonk/dead-code-detector/rules.neon'],
     configurationHints: [
-      'Manual configuration required because public API analysis depends on reliable project usage context.',
-      'Review findings carefully for packages consumed outside the repository.'
+      'Needs PHP 8.1+ to run. Analyse the whole codebase (for example src and tests), so that every usage is found.',
+      'Public API that only other packages call is reported as dead unless it is marked with @api.'
     ],
     highlightedRules: [
       {
-        ruleClass: 'UnusedPublic\\Rules\\UnusedPublicMethodRule',
-        title: 'Unused public methods',
-        problem: 'Public APIs grow without real callers.',
-        value: 'Finds safe cleanup candidates.',
-        risk: 'False positives are possible for external consumers.'
+        title: 'Unused methods',
+        problem: 'Methods stay in the code after their last caller is gone.',
+        value: 'Finds dead methods, including those only called by other dead code.',
+        risk: 'Calls PHPStan cannot see, e.g. from templates, need a usage provider.'
       },
       {
-        ruleClass: 'UnusedPublic\\Rules\\UnusedPublicPropertyRule',
-        title: 'Unused public properties',
-        problem: 'Public state stays open wider than needed.',
-        value: 'Encourages narrower surfaces and better encapsulation.',
-        risk: 'Framework reflection can require exceptions.'
+        title: 'Unused constants',
+        problem: 'Constants remain without any reader.',
+        value: 'Keeps classes free of values nobody uses.',
+        risk: 'Libraries need @api on constants meant for consumers.'
       },
       {
-        ruleClass: 'UnusedPublic\\Rules\\UnusedPublicConstantRule',
-        title: 'Unused public constants',
-        problem: 'Constants remain public without clear consumers.',
-        value: 'Helps trim accidental API surface.',
-        risk: 'Libraries need extra care before deleting symbols.'
+        title: 'Unused properties',
+        problem: 'Properties are never read or never written.',
+        value: 'Shows state that can be removed.',
+        risk: 'Reflection-based access can require exceptions.'
       }
     ],
     defaultRecommendation: 'advanced'
-  },
-  {
-    id: 'cognitive-complexity',
-    packageName: 'tomasvotruba/cognitive-complexity',
-    displayName: 'Cognitive Complexity',
-    category: 'complexity',
-    ruleCount: 3,
-    recommendedFor: ['large classes', 'overloaded services', 'hard-to-review methods'],
-    avoidWhen: ['teams without agreed thresholds', 'projects that treat metrics as truth instead of review prompts'],
-    composerRequireDev: 'composer require --dev tomasvotruba/cognitive-complexity',
-    includes: [],
-    configurationHints: [
-      'Manual configuration required: tune thresholds before using the metric as a CI gate.',
-      'Use it to start discussions about complexity, not to automate style wars.'
-    ],
-    highlightedRules: [
-      {
-        ruleClass: 'CognitiveComplexity\\Rules\\MethodCognitiveComplexityRule',
-        title: 'Method complexity',
-        problem: 'Methods become harder to understand and review.',
-        value: 'Surfaces refactor targets before they become sticky.',
-        risk: 'Untuned thresholds create noisy dashboards.'
-      },
-      {
-        ruleClass: 'CognitiveComplexity\\Rules\\ClassCognitiveComplexityRule',
-        title: 'Class complexity',
-        problem: 'Services absorb too many responsibilities.',
-        value: 'Encourages smaller, reviewable units.',
-        risk: 'Large orchestration classes may need explicit exceptions.'
-      },
-      {
-        ruleClass: 'CognitiveComplexity\\Rules\\DependencyTreeRule',
-        title: 'Dependency tree complexity',
-        problem: 'Dependency graphs hide too much operational load.',
-        value: 'Highlights classes that need design attention.',
-        risk: 'Metric thresholds need careful calibration.'
-      }
-    ],
-    defaultRecommendation: 'suggested'
   }
 ];

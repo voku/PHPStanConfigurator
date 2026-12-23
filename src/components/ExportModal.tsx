@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Copy, Download, Check, X, FileCode, ShieldCheck, Terminal, ShieldAlert, Info, ExternalLink } from 'lucide-react';
 import { PhpStanConfig } from '../types';
-import { getComposerCommand, getExportGuidanceBlocks } from '../lib/export';
+import { ALLOW_INSTALLER_COMMAND, getComposerCommand, getComposerPackages, getExportGuidanceBlocks, getLocalCommands } from '../lib/export';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -16,11 +16,49 @@ interface ExportModalProps {
   config?: PhpStanConfig;
 }
 
+const CommandLine: React.FC<{ command: string }> = ({ command }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error('Failed to copy text: ', err);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-2 bg-slate-900 text-slate-100 p-3 rounded-xl border border-slate-800 max-w-full font-mono text-xs shadow-inner justify-between">
+      <span className="select-all block min-w-0 break-words mr-2 pr-2">
+        {command}
+      </span>
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="px-2.5 py-1 text-[10px] uppercase font-bold bg-slate-800 hover:bg-slate-700 text-white rounded border border-slate-700 cursor-pointer flex items-center gap-1 shrink-0 active:scale-95 duration-100"
+      >
+        {copied ? (
+          <>
+            <Check className="w-3 h-3 text-emerald-400" />
+            <span className="text-emerald-400">Copied</span>
+          </>
+        ) : (
+          <>
+            <Copy className="w-3 h-3" />
+            <span>Copy</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+};
+
 export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, neonCode, config }) => {
   const [copied, setCopied] = useState(false);
-  const [copiedComposer, setCopiedComposer] = useState(false);
 
-  const composerCommand = getComposerCommand(config);
+  const composerPackages = getComposerPackages(config);
   const exportGuidanceBlocks = getExportGuidanceBlocks(config);
 
   // Compile active impacts/risks description
@@ -94,16 +132,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, neonC
       await navigator.clipboard.writeText(neonCode);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch (err) {
-      console.error('Failed to copy text: ', err);
-    }
-  };
-
-  const handleCopyComposer = async () => {
-    try {
-      await navigator.clipboard.writeText(composerCommand);
-      setCopiedComposer(true);
-      setTimeout(() => setCopiedComposer(false), 2000);
     } catch (err) {
       console.error('Failed to copy text: ', err);
     }
@@ -190,28 +218,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, neonC
                       1. Composer Command Setup
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 bg-slate-900 text-slate-100 p-3 rounded-xl border border-slate-800 max-w-full font-mono text-xs shadow-inner overflow-x-auto justify-between group">
-                    <span className="select-all block truncate mr-2 pr-2">
-                      {composerCommand}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyComposer}
-                      className="px-2.5 py-1 text-[10px] uppercase font-bold bg-slate-800 hover:bg-slate-700 text-white rounded border border-slate-700 cursor-pointer flex items-center gap-1 shrink-0 active:scale-95 duration-100"
-                    >
-                      {copiedComposer ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span className="text-emerald-400">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {composerPackages.includes('phpstan/extension-installer') && (
+                    <>
+                      <CommandLine command={ALLOW_INSTALLER_COMMAND} />
+                      <p className="text-[10px] text-slate-500 font-sans">
+                        Allows the Composer plugin phpstan/extension-installer to run its code during composer install and update. Without it, Composer asks in a terminal and stops in a script.{' '}
+                        <a href="https://github.com/phpstan/extension-installer#usage" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">Docs</a>
+                      </p>
+                    </>
+                  )}
+                  <CommandLine command={getComposerCommand(config)} />
                   <p className="text-[10px] text-slate-400 font-sans">
                     Runs on your local shell terminal or CI server to install matching composer dependencies securely.
                   </p>
@@ -234,11 +250,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, neonC
                   </div>
                 </div>
 
-                {/* 3. Risk Summary & impacts */}
+                {/* 3. Local commands */}
+                <div className="space-y-2 pt-1 border-t border-slate-200">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-700 font-bold block">
+                    3. Run PHPStan Locally
+                  </span>
+                  {getLocalCommands(config).map(({ command, description, docLink }) => (
+                    <div key={command} className="space-y-1">
+                      <CommandLine command={command} />
+                      <p className="text-[10px] text-slate-500 font-sans">
+                        {description}{' '}
+                        <a href={docLink} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">Docs</a>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 4. Risk Summary & impacts */}
                 {impacts.length > 0 && (
                   <div className="space-y-2 pt-1 border-t border-slate-200">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-slate-700 font-bold block">
-                      3. Custom Extension Risk & Impact Analysis
+                      4. Custom Extension Risk & Impact Analysis
                     </span>
                     <div className="grid grid-cols-1 gap-2.5">
                       {impacts.map((imp, idx) => (
@@ -268,7 +300,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose, neonC
                 {exportGuidanceBlocks.length > 0 && (
                   <div className="space-y-2 pt-1 border-t border-slate-200">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-slate-700 font-bold block">
-                      4. Manual guidance comments
+                      5. Manual guidance comments
                     </span>
                     <div className="space-y-2">
                       {exportGuidanceBlocks.map((block) => (

@@ -4,7 +4,7 @@
  */
 
 export interface StrictRules {
-  treatPhpDocTypesAsCertain: boolean;
+  treatPhpDocTypesAsCertain?: boolean;
   bleedingEdge: boolean;
   reportUnmatchedIgnoredErrors?: boolean;
   reportIgnoresWithoutComments?: boolean;
@@ -12,7 +12,17 @@ export interface StrictRules {
   checkBenevolentUnionTypes?: boolean;
 }
 
-export type InstallationStrategy = 'auto_installer' | 'manual_includes' | 'hybrid';
+export interface ParameterOption {
+  key: string; // e.g. "projectType", or "fixer.importNames" for a nested parameter
+  group: 'strictness' | 'fixer';
+  values: string[]; // as written in NEON, the default first
+  turnedOnByStrictRules?: 'always' | 'withBleedingEdge'; // phpstan-strict-rules replaces the default with true
+  label: string;
+  description: string;
+  note: string;
+}
+
+export type InstallationStrategy = 'auto_installer' | 'manual_includes';
 
 export type RulePackageCategory =
   | 'type-safety'
@@ -26,7 +36,6 @@ export type RulePackageCategory =
   | 'strictness';
 
 export interface CommunityRuleSummary {
-  ruleClass: string;
   title: string;
   problem: string;
   value: string;
@@ -38,11 +47,12 @@ export interface CommunityRulePackage {
   packageName: string;
   displayName: string;
   category: RulePackageCategory;
-  ruleCount: number;
+  minPhpVersion: number; // the PHP that runs PHPStan (composer.json "require"), not the analysed version
   recommendedFor: string[];
   avoidWhen: string[];
   composerRequireDev: string;
   includes: string[];
+  optionalIncludes?: Array<{ path: string; label: string }>; // files that phpstan/extension-installer does not register
   configurationHints: string[];
   highlightedRules: CommunityRuleSummary[];
   defaultRecommendation: 'off' | 'suggested' | 'recommended' | 'advanced';
@@ -52,6 +62,7 @@ export interface CommunityRulePackage {
 export interface SelectedCommunityRulePackage {
   id: string;
   enabled: boolean;
+  optionalIncludes?: string[]; // chosen paths of CommunityRulePackage.optionalIncludes
 }
 
 export interface DependencyScanResult {
@@ -61,6 +72,10 @@ export interface DependencyScanResult {
   alreadyInstalledCommunityPackageIds: string[];
   notes: string[];
   hasStrictRules: boolean;
+  hasExtensionInstaller: boolean; // and composer.json does not forbid it to run
+  isExtensionInstallerDeclined: boolean;
+  installerIgnoredPackages: string[];
+  vendorDir?: string; // config.vendor-dir
   frameworks: {
     laravel: boolean;
     symfony: boolean;
@@ -80,14 +95,14 @@ export interface VokuParameters {
   checkForAssignments: boolean;
   checkYodaConditions: boolean;
   classesNotInIfConditions: string[];
+  classesForCheckStringToIntCast: string[];
+  reportDuplicateNativeComparisons: boolean;
 }
 
 export interface SidzParameters {
   ignoreMagicNumbers: number[];
   ignoreNumericStrings: boolean;
-  preset: 'strict' | 'balanced' | 'legacy' | 'ai_hardening';
 }
-
 
 export interface SelectedExtension {
   id: string; // e.g., 'doctrine', 'symfony'
@@ -101,6 +116,10 @@ export interface Extensions {
   larastan: boolean;
   customIncludes: string[];
   installationStrategy?: InstallationStrategy;
+  isStrategyAssumed?: boolean; // true if an import had to guess the strategy, until the user or composer.json settles it
+  installerIgnoredPackages?: string[]; // "extra.phpstan/extension-installer.ignore" of composer.json
+  vendorDir?: string; // Vendor directory in the includes of the imported file, e.g. "../vendor"
+  composerVendorDir?: string; // config.vendor-dir of the scanned composer.json, if the imported file does not name one
   selectedExtensions?: SelectedExtension[];
   communityPackages?: SelectedCommunityRulePackage[];
   vokuParameters?: VokuParameters;
@@ -109,8 +128,6 @@ export interface Extensions {
 
 export interface BaselineConfig {
   path: string;
-  generateIfMissing: boolean;
-  warningAboutStale: boolean;
 }
 
 export interface PreservedNeonBlock {
@@ -124,17 +141,20 @@ export interface ImportedNeonPreservation {
 }
 
 export interface PhpStanConfig {
-  level: string; // "0" - "10", or "max"
+  level: string; // "0" - "10", "max", or "" when an imported config sets none
   targetVersion?: '1.x' | '2.x'; // Target PHPStan version
-  phpVersion: string; // e.g. "80300" for 8.3 or "8.3" as a readable string
+  phpVersion: string; // e.g. "80300" for 8.3, or "" to let PHPStan read it from composer.json
   paths: string[];
   excludes: string[];
   bootstrapFiles: string[];
   autoloadFiles: string[];
+  tmpDir?: string; // set to a directory of the project when the CI keeps the result cache
   strictRules: StrictRules;
+  parameterOptions?: Record<string, string>; // ParameterOption.key => value, only what differs from the default or was imported
   extensions: Extensions;
   baseline: BaselineConfig | null;
   importedRawBlocks?: ImportedNeonPreservation;
+  importNotices?: string[]; // what the import changed, because PHPStan 2.x no longer accepts it
 }
 
 export interface Preset {
@@ -144,6 +164,7 @@ export interface Preset {
   strictness: "Low" | "Medium" | "High";
   target: string;
   description: string;
+  hint?: string; // shown while the preset is active
   config: PhpStanConfig;
   category: 'Security Focused' | 'Performance Focused' | 'Legacy Compatibility' | 'General';
 }

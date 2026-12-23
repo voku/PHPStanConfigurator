@@ -16,8 +16,10 @@ export interface PhpStanExtension {
   description: string;
   recommendedFor: string;
   risk?: string;
-  minPhpVersion: number; // e.g. 8.2 or 7.4
+  minPhpVersion: number; // e.g. 8.2 or 7.4, the PHP that runs PHPStan (composer.json "require"), not the analysed version
   supportsExtensionInstaller: boolean;
+  // Exported as comments until an imported file sets the parameter: a value that does not fit the project stops PHPStan
+  requiredSetting?: { parameter: string; lines: string[] };
   capabilities: {
     typeInference: string[];
     ruleEnforcement: string[];
@@ -39,7 +41,7 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     description: 'Prevents undocumented numeric literals from spreading through generated or manually written code. Catches unexplained raw numbers confidently.',
     recommendedFor: 'AI-generated code review gates, legacy cleanup, library code, business logic with domain thresholds, CI pipelines where constants should explain intent.',
     risk: 'Can be noisy in tests, fixtures, migrations and low-level numeric code.',
-    minPhpVersion: 7.4,
+    minPhpVersion: 8.1,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: [],
@@ -63,7 +65,7 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'Condition safety and defensive checks',
     description: 'Adds opinionated rule checks for suspicious conditions, comparisons, operator mix-ups, and assignments inside conditions.',
     recommendedFor: 'Teams that want extra review pressure around conditions, comparisons, and defensive control-flow checks.',
-    minPhpVersion: 8.2,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: ['Operator Type Compatibility Checks'],
@@ -104,8 +106,15 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'Doctrine DBAL & ORM relationships mappings',
     description: 'Provides type inference and return-type resolution for query builders, entity annotations, entity repositories, and active associations.',
     recommendedFor: 'Symfony MVC platforms or modern full-stack setups utilizing Doctrine ORM wrapper components.',
-    minPhpVersion: 8.0,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
+    requiredSetting: {
+      parameter: 'objectManagerLoader',
+      lines: [
+        'DQL and QueryBuilder checks need a PHP file that returns your entity manager. Add its path to the parameters:',
+        'doctrine: {objectManagerLoader: tests/object-manager.php}',
+      ],
+    },
     capabilities: {
       typeInference: ['Query Builder Return Type Inference', 'Entity Attribute mapping checks'],
       ruleEnforcement: ['Repository Signature Verification'],
@@ -124,8 +133,15 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'Symfony DIC parameters validation',
     description: 'Significantly improves Dependency Injection Container (DIC) awareness, validating parameter definitions and lookup return instances.',
     recommendedFor: 'Symfony full-stack frameworks and service bundle controllers compile-safety.',
-    minPhpVersion: 8.0,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
+    requiredSetting: {
+      parameter: 'containerXmlPath',
+      lines: [
+        'Service and parameter checks need the container that Symfony compiles in debug mode. Add its path to the parameters:',
+        'symfony: {containerXmlPath: var/cache/dev/App_KernelDevDebugContainer.xml}',
+      ],
+    },
     capabilities: {
       typeInference: ['Container Return Instance Awareness', 'Controller Argument Resolving'],
       ruleEnforcement: ['Compiler Passes validation', 'Routing parameters integrity'],
@@ -153,6 +169,47 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     }
   },
   {
+    id: 'wordpress',
+    name: 'szepeviktor/phpstan-wordpress',
+    composerPackage: 'szepeviktor/phpstan-wordpress',
+    category: 'Framework',
+    typeLabel: 'Framework extension',
+    includes: ['extension.neon'],
+    tags: ['wordpress', 'hooks', 'stubs'],
+    strictnessImpact: 'Low',
+    target: 'WordPress plugins, themes and sites',
+    description: 'Makes WordPress functions and classes known to PHPStan, so that calls such as add_action() are not reported as unknown, and adds types and checks for hooks.',
+    recommendedFor: 'Plugins, themes and sites whose analysed paths do not contain WordPress itself.',
+    minPhpVersion: 7.4,
+    supportsExtensionInstaller: true,
+    capabilities: {
+      typeInference: ['WordPress Function Return Types'],
+      ruleEnforcement: ['Hook Callback and Hook Docs Checks'],
+      infrastructure: ['WordPress Stubs']
+    }
+  },
+  {
+    id: 'drupal',
+    name: 'mglaman/phpstan-drupal',
+    composerPackage: 'mglaman/phpstan-drupal',
+    category: 'Framework',
+    typeLabel: 'Framework extension',
+    includes: ['extension.neon', 'rules.neon'],
+    tags: ['drupal', 'modules', 'framework'],
+    strictnessImpact: 'Medium',
+    target: 'Drupal modules and themes',
+    description: 'Teaches PHPStan how Drupal loads modules, services and entities, and adds Drupal-specific rules.',
+    recommendedFor: 'Drupal sites and contributed modules.',
+    risk: 'PHPStan stops if drupal/core is not installed in the project.',
+    minPhpVersion: 8.1,
+    supportsExtensionInstaller: true,
+    capabilities: {
+      typeInference: ['Service and Entity Storage Types'],
+      ruleEnforcement: ['Drupal API Usage Checks'],
+      infrastructure: ['Drupal Autoloading']
+    }
+  },
+  {
     id: 'deprecation-rules',
     name: 'phpstan/phpstan-deprecation-rules',
     composerPackage: 'phpstan/phpstan-deprecation-rules',
@@ -164,7 +221,7 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'upstream deprecated entities detection',
     description: 'Helps trace upstream legacy structures and API deprecations to future-proof current dependencies upgrade pathways.',
     recommendedFor: 'Upgrading older codebases and deprecation audits inside microservice environments.',
-    minPhpVersion: 7.2,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: [],
@@ -184,7 +241,7 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'PHPUnit assertions and mock returns verification',
     description: 'Teaches PHPStan about mock objects types and phpunit assertion results to avoid return-value warning mismatches.',
     recommendedFor: 'Robust continuous integration flows verifying PHPUnit test suites and dynamic class mocks behavior.',
-    minPhpVersion: 7.3,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: ['Mock Object Typings', 'Assert Assertion Post-Conditions'],
@@ -261,10 +318,10 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     includes: ['extension.neon'],
     tags: ['psl', 'utility-library', 'official'],
     strictnessImpact: 'Low',
-    target: 'azjezz/psl helper functions',
+    target: 'php-standard-library/php-standard-library helper functions',
     description: 'Adds PHPStan knowledge for PSL collection, string, filesystem, and math helpers so utility calls retain accurate types.',
-    recommendedFor: 'Codebases built on azjezz/psl that want utility helpers to stay fully typed in analysis.',
-    minPhpVersion: 8.1,
+    recommendedFor: 'Codebases built on php-standard-library/php-standard-library (formerly azjezz/psl) that want utility helpers to stay fully typed in analysis.',
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: ['PSL Helper Return Types'],
@@ -278,13 +335,13 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     composerPackage: 'phpstan/phpstan-nette',
     category: 'Framework',
     typeLabel: 'Official framework extension',
-    includes: ['extension.neon'],
+    includes: ['extension.neon', 'rules.neon'],
     tags: ['nette', 'framework', 'official'],
     strictnessImpact: 'Medium',
     target: 'Nette framework services and DI',
     description: 'Brings Nette-specific container, presenter, and framework service awareness into PHPStan analysis.',
     recommendedFor: 'Nette applications that depend on framework DI, presenters, and generated service wiring.',
-    minPhpVersion: 8.1,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: ['Container and Service Resolution'],
@@ -304,7 +361,7 @@ export const EXTENSIONS_LIBRARY: PhpStanExtension[] = [
     target: 'Dibi database abstraction',
     description: 'Adds type support for Dibi database abstractions, result sets, and fluent query usage.',
     recommendedFor: 'Projects using dibi/dibi for database access and query building.',
-    minPhpVersion: 8.1,
+    minPhpVersion: 7.4,
     supportsExtensionInstaller: true,
     capabilities: {
       typeInference: ['Database Result Type Inference'],
