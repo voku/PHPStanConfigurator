@@ -15,7 +15,7 @@
     "sync:phpstan-config-reference": "node scripts/sync-phpstan-config-reference.mjs"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.0.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^6.0.0",
     "lucide-react": "^0.577.0",
