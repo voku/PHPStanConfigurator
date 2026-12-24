@@ -17,7 +17,7 @@ async function startServer() {
 
   // API Route: Generate config and validate strictly
   app.post('/api/config/validate', (req, res) => {
-    const config = req.body;
+    const config = req.body ?? {};
     const errors = validateConfig(config);
     if (errors.length > 0) {
       res.status(400).json({ status: 'error', errors });
@@ -28,7 +28,7 @@ async function startServer() {
 
   // API Route: Let Gemini explain rules, trade-offs or resolve PHP errors
   app.post('/api/gemini/explain', async (req, res) => {
-    const { prompt, type, level, codeContext } = req.body;
+    const { prompt, type, level, codeContext } = req.body ?? {};
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -94,7 +94,7 @@ async function startServer() {
     console.log("Serving static production assets from dist...");
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    app.get(/.*/, (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
