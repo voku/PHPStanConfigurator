@@ -24,12 +24,12 @@ import {
   Layers,
   ArrowRight,
   RefreshCw,
-  Github,
   Download,
   Upload,
   FileCode,
   ExternalLink
 } from 'lucide-react';
+import { Github } from './components/BrandIcons';
 
 import { PhpStanConfig, Preset, Extensions, BaselineConfig } from './types';
 import { PARAMETER_OPTIONS } from './data/parameterOptions';
@@ -579,8 +579,8 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
                   {[
-                    { id: 'composer', label: 'Scan composer.json', icon: <Terminal className="w-3.5 h-3.5" /> },
-                    { id: 'import', label: 'Import .neon.dist', icon: <FileCode className="w-3.5 h-3.5" /> }
+                    { id: 'composer' as const, label: 'Scan composer.json', icon: <Terminal className="w-3.5 h-3.5" /> },
+                    { id: 'import' as const, label: 'Import .neon.dist', icon: <FileCode className="w-3.5 h-3.5" /> }
                   ].map((t) => (
                     <button
                       key={t.id}
